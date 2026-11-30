@@ -24,7 +24,7 @@ The answers can differ. Units that start lower can grow faster while the gaps be
 
 ```{python}
 #| eval: false
-!pip install -q geo4bolivia
+!pip install -q geo4bolivia==0.9.3
 ```
 
 ```{python}
@@ -38,7 +38,9 @@ import geo4bolivia as geo
 The data are the Sustainable Development Index (`index_sdg`, 0–100) of Bolivia's 343 municipalities in two periods, stored as 2012 and 2024.
 
 ```{python}
-ids = geo.load("sdg", variables=["index_sdg", "population"], groups=["department"])
+data_ref = "v0.9.1"
+ids = geo.load("sdg", variables=["index_sdg", "population"],
+               groups=["department"], ref=data_ref)
 ```
 
 `geo.beta_convergence()` computes each unit's average yearly growth between the two years (the difference of the logarithms, divided by the number of years) and regresses it on the logarithm of the starting level:
@@ -91,13 +93,13 @@ Among municipalities of the same department and of similar population in 2012, t
 
 ### Spatial models
 
-Ordinary least squares treats each municipality as independent of the others. Neighbouring municipalities often grow together, and a model can say so. `model=` chooses one, estimated on the queen contiguity weights (units that share a border or a corner are neighbours) unless you pass your own `w=`:
+Ordinary least squares is the default. Neighbouring municipalities often grow together, and a spatial model can account for this. Set `spatial=True` to fit a Spatial Durbin model, or choose an explicit `model=`. The spatial models use queen contiguity weights unless you pass your own via `weights=` (or `w=`). Weights are aligned by geographic ID, restricted to the estimation sample, and their original transform is re-applied without discarding relative edge magnitudes. Use row-standardized weights for the spatial-lag models:
 
 | `model=` | What it adds | Parameter |
 | --- | --- | --- |
 | `"sar"` | the average growth of the neighbours (spatial lag) | `rho` |
 | `"sem"` | errors that are correlated between neighbours (spatial error) | `lam` |
-| `"sdm"` | the neighbours' growth and the neighbours' initial level (spatial Durbin) | `rho` |
+| `"sdm"` | the neighbours' growth and spatial lags of the initial level and controls, where identified | `rho` |
 
 ```{python}
 models = {m: geo.beta_convergence(ids, "index_sdg", model=m)
@@ -108,20 +110,50 @@ rows = ["direct", "indirect", "total", "rho", "lambda", "half_life", "aic"]
 pd.concat(columns, axis=1).loc[rows].round(4)
 ```
 
-When a model includes the neighbours' growth, one unit's starting level is linked to its neighbours' growth as well as to its own, so the slope splits in two parts:
+For the lag and Durbin models, the effect matrix of regressor $k$ is
+$(I-\rho W)^{-1}(\beta_k I + \theta_k W)$, with $\theta_k=0$ if that regressor is not spatially lagged. The **direct** effect is the average diagonal (including feedback to the originating unit); the **total** effect is the average row sum; their difference is the **indirect** effect (spillovers, including through chains of neighbors). These are associations unless the research design supports a causal interpretation. Speed and half-life calculated from the total are descriptive translations, not a structural decomposition.
 
-- the **direct** part: how a unit's own growth goes with its own initial level;
-- the **indirect** part, or spillover: how a unit's growth goes with the initial levels of its neighbours;
-- their sum is the **total**, which `beta_total` holds and from which speed and half-life are computed.
+#### Compare four models on exactly the same municipalities
 
-Read the table row by row:
+Here we use baseline log population as the control. First find the units with both outcomes and a usable starting population. Then fit four specifications on those same units and use the same explicitly row-standardized Queen weights in both Durbin fits. This separates changes due to adding the control from changes in who is included, or in the neighbor network.
 
-- **The direct part is negative in every model**, between −0.027 and −0.034: whatever is assumed about space, municipalities that started lower grew faster.
-- **Growth is spatially dependent.** The spatial parameters are positive (ρ = 0.23 in the lag model, λ = 0.47 in the error model, ρ = 0.44 in the Durbin model), and all three models have a lower AIC than OLS (AIC measures fit with a penalty for extra parameters; lower is better).
-- **The indirect part depends on the model.** In the lag model it has the sign of the direct part by construction, −0.008, and the total is −0.034 (half-life about 16 years). In the Durbin model it is free, and it comes out positive, +0.013: given its own start, a municipality grew faster when its neighbours started *higher*. The total is then −0.021 (half-life about 29 years).
-- The error model has no spillover: it gives another estimate of the same slope, −0.032, with a half-life of about 17 years.
+```{python}
+t0, t1 = 2012, 2024
+options = dict(first=t0, last=t1, ref=data_ref)
+baseline_check = geo.beta_convergence(ids, "index_sdg",
+                                      controls=["log_population"], **options)
+common = ids.loc[ids["geo_id"].isin(baseline_check.df["geo_id"])]
+queen = geo.weights(common, method="queen", row_standardize=True, ref=data_ref)
+results = {
+    "OLS: no controls": geo.beta_convergence(common, "index_sdg", **options),
+    "OLS: with controls": geo.beta_convergence(
+        common, "index_sdg", controls=["log_population"], **options),
+    "Durbin: no controls": geo.beta_convergence(
+        common, "index_sdg", spatial=True, weights=queen, **options),
+    "Durbin: with controls": geo.beta_convergence(
+        common, "index_sdg", controls=["log_population"],
+        spatial=True, weights=queen, **options),
+}
 
-The Durbin model has the lowest AIC here, with the error model close to it. The cautious summary is a range: the half-life of a gap is between about 16 and 29 years depending on how space enters, and the catch-up itself is in every model. Displaying one of the results gives its figure and reading, for example `models["sdm"]`.
+assert all(set(model.df["geo_id"]) == set(common["geo_id"])
+           for model in results.values())
+pd.DataFrame([
+    {"model": name, "units": model.n_obs, "direct": model.beta_direct,
+     "indirect": model.beta_indirect, "total": model.beta_total}
+    for name, model in results.items()
+]).round(4)
+```
+
+The OLS columns report slopes (there is no indirect effect). In the Durbin rows the direct and indirect effects are distinct; comparing total effects alone can hide how they change in opposite directions. The next table tests each effect of both starting conditions, not the raw regression coefficients:
+
+```{python}
+stats = results["Durbin: with controls"].impacts.set_index("term")
+stats[["direct", "p_direct", "significant_direct",
+       "indirect", "p_indirect", "significant_indirect",
+       "total", "p_total", "significant_total"]].round(4)
+```
+
+Look for the `log_initial` row for catch-up and `log_population` for the control. In these 343 units, adding log population changes the OLS slope from −0.0287 to −0.0283. The Durbin direct effect of the initial level becomes slightly more negative (−0.0335 to −0.0344), while the positive indirect effect grows (0.0127 to 0.0161), yielding a less negative total effect (−0.0209 to −0.0183). Both conditional effects are significant at 5%; neither effect of log population is significant at that level. The p-values are two-sided normal Wald tests using standard errors from simulations of the full joint covariance, including $\rho$ and its covariance with the regressors. Flags indicate significance at 5%; missing values mean inference is unavailable, for example if too many simulation draws leave the stable domain. The sample and weights are held fixed here, but changes are still descriptive associations, not evidence that population or neighbors caused the differences.
 
 ### Reasons for caution with two periods
 
@@ -244,7 +276,7 @@ Four clubs again, but not the same ones: the largest now holds 266 municipalitie
 
 ## In short
 
-- **β-convergence** (`geo.beta_convergence`, two years): the Sustainable Development Index grew faster where it started lower, with a slope of −0.029 and a half-life of about 20 years; the result holds within departments and in the spatial models, where the half-life ranges from about 16 to 29 years.
+- **β-convergence** (`geo.beta_convergence`, two years): the Sustainable Development Index grew faster where it started lower, with a slope of −0.029 and a half-life of about 20 years; the result holds within departments and in the spatial models, where the half-life ranges with the assumed model and controls.
 - With two periods, regression to the mean and measurement error can produce a negative β on their own. Check dispersion as well.
 - **σ-convergence** (`geo.sigma_convergence`, three or more years): the dispersion of log night-time lights per capita fell by 2.8% per year between 2012 and 2020 among 322 municipalities. Look at the path as well as the slope.
 - **Convergence clubs** (`geo.convergence_clubs`, six or more years): one common path for lights per capita is rejected; the method finds four clubs, whose membership changes with the settings.

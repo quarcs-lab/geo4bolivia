@@ -353,17 +353,32 @@ def _fit_spatial(
     ``"sar"`` / ``"sdm"`` use ``spreg.ML_Lag`` (the SDM adds ``slx_lags=1`` restricted
     to the full-rank lag mask) with Monte-Carlo impact inference; ``"sem"`` uses
     ``spreg.ML_Error`` and ``"slx"`` ``spreg.OLS(slx_lags=1)`` with analytic impacts.
-    Impacts use the ``'simple'`` average-direct-impact multiplier (``direct = b``),
-    matching Stata's ``estat impact`` and the source paper's Table 1.
+    SAR/SDM impacts use the exact spatial multiplier and full fitted covariance.
     """
     import spreg
 
     w_dense = w.full()[0]
+    if not np.isfinite(w_dense).all() or (w_dense < 0).any() or np.any(np.diag(w_dense)):
+        raise ValueError("beta_convergence needs finite, nonnegative weights with zero diagonal")
+    if not w_dense.any():
+        raise ValueError("beta_convergence spatial models need at least one link in the sample")
+    design = np.column_stack([np.ones(len(x)), x])
+    if np.linalg.matrix_rank(design) < design.shape[1]:
+        raise ValueError("beta_convergence regressors are collinear; check the controls and fixed effects")
     mask: list[bool] | None = None
     slx_vars: Any = "All"
     if model in ("slx", "sdm"):
         mask = full_rank_lag_mask(x, w_dense)
         slx_vars = "All" if all(mask) else mask
+        if not all(mask):
+            omitted = [name for name, keep in zip(names, mask, strict=True) if not keep]
+            warnings.warn(
+                f"beta_convergence omitted collinear spatially lagged terms: {omitted}",
+                AnalysisWarning,
+                stacklevel=3,
+            )
+    if len(x) <= design.shape[1] + sum(mask or []) + (model != "slx"):
+        raise ValueError("beta_convergence sample is too small for the spatial specification")
 
     with contextlib.redirect_stdout(io.StringIO()):
         if model == "sar":
@@ -399,7 +414,7 @@ def _fit_spatial(
             has_slx=False,
             n_draws=n_draws,
             seed=seed,
-            method="simple",
+            method="exact",
         )
     elif model == "sdm":
         impacts = mc_impacts(
@@ -410,10 +425,22 @@ def _fit_spatial(
             slx_mask=mask,
             n_draws=n_draws,
             seed=seed,
-            method="simple",
+            method="exact",
         )
     else:  # sem / slx: no spatial multiplier -> analytic impacts
         impacts = analytic_slx_impacts(fitted, names, mask)
+    for effect in ("direct", "indirect", "total"):
+        valid = np.isfinite(impacts[effect]) & np.isfinite(impacts[f"se_{effect}"])
+        valid &= impacts[f"se_{effect}"] > 0
+        p = pd.Series(np.nan, index=impacts.index, dtype=float)
+        p.loc[valid] = [
+            math.erfc(abs(est / se) / math.sqrt(2))
+            for est, se in zip(
+                impacts.loc[valid, effect], impacts.loc[valid, f"se_{effect}"], strict=True
+            )
+        ]
+        impacts[f"p_{effect}"] = p
+        impacts[f"significant_{effect}"] = (p < 0.05).astype("boolean").where(valid)
     return fitted, impacts, mask
 
 

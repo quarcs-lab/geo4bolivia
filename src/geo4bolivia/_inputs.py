@@ -267,13 +267,11 @@ def spatial_weights(gdf: gpd.GeoDataFrame, w=None, *, method: str = "queen", **o
     if absent:
         raise ValueError(f"The weights lack {len(absent)} unit(s) of the data (e.g. {absent[:3]}); "
                          "build them with weights() on the same units")
-    from libpysal.weights import w_subset
+    from ._engine._geo import _subset_spatial_weights
     spec = getattr(w, "geo_meta", {}).get("spec")
-    transform = w.transform
-    sub = w_subset(w, ids, silence_warnings=True)
-    sub.transform = transform
+    sub = _subset_spatial_weights(w, ids)
     if spec:
-        sub.geo_meta = {"spec": f"{str(spec).replace(f'n={w.n}', f'n={sub.n}')} (restricted from {w.n} units)"}
+        sub.geo_meta["spec"] = f"{str(spec).replace(f'n={w.n}', f'n={sub.n}')} (restricted from {w.n} units)"
     return sub
 
 
