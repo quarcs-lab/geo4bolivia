@@ -91,13 +91,13 @@ Among municipalities of the same department and of similar population in 2012, t
 
 ### Spatial models
 
-Ordinary least squares treats each municipality as independent of the others. Neighbouring municipalities often grow together, and a model can say so. `model=` chooses one, estimated on the queen contiguity weights (units that share a border or a corner are neighbours) unless you pass your own `w=`:
+Ordinary least squares is the default. Neighbouring municipalities often grow together, and a spatial model can account for this. Set `spatial=True` to fit a Spatial Durbin model, or choose an explicit `model=`. The spatial models use queen contiguity weights unless you pass your own via `weights=` (or `w=`). Weights are aligned by geographic ID, restricted to the estimation sample, and their original transform is re-applied without discarding relative edge magnitudes. Use row-standardized weights for the spatial-lag models:
 
 | `model=` | What it adds | Parameter |
 | --- | --- | --- |
 | `"sar"` | the average growth of the neighbours (spatial lag) | `rho` |
 | `"sem"` | errors that are correlated between neighbours (spatial error) | `lam` |
-| `"sdm"` | the neighbours' growth and the neighbours' initial level (spatial Durbin) | `rho` |
+| `"sdm"` | the neighbours' growth and spatial lags of the initial level and controls, where identified | `rho` |
 
 ```{python}
 models = {m: geo.beta_convergence(ids, "index_sdg", model=m)
@@ -108,18 +108,22 @@ rows = ["direct", "indirect", "total", "rho", "lambda", "half_life", "aic"]
 pd.concat(columns, axis=1).loc[rows].round(4)
 ```
 
-When a model includes the neighbours' growth, one unit's starting level is linked to its neighbours' growth as well as to its own, so the slope splits in two parts:
+For the lag and Durbin models, the effect matrix of regressor $k$ is
+$(I-\rho W)^{-1}(\beta_k I + \theta_k W)$, with $\theta_k=0$ if that regressor is not spatially lagged. The **direct** effect is the average diagonal (including feedback to the originating unit); the **total** effect is the average row sum; their difference is the **indirect** effect (spillovers, including through chains of neighbors). These are associations unless the research design supports a causal interpretation. Speed and half-life calculated from the total are descriptive translations, not a structural decomposition.
 
-- the **direct** part: how a unit's own growth goes with its own initial level;
-- the **indirect** part, or spillover: how a unit's growth goes with the initial levels of its neighbours;
-- their sum is the **total**, which `beta_total` holds and from which speed and half-life are computed.
+To see whether adding a control changes the result, compare models on the same units and years. In this example the conditional run selects the complete cases; the unconditional run uses these same IDs to preserve the spatial network:
 
-Read the table row by row:
+```python
+conditional = geo.beta_convergence(ids, "index_sdg", first=2012, last=2024,
+                                    controls=["log_population"], spatial=True)
+same_units = ids.loc[ids["geo_id"].isin(conditional.df["geo_id"])]
+absolute = geo.beta_convergence(same_units, "index_sdg", first=2012, last=2024,
+                                 spatial=True)
+print(absolute.beta_total, conditional.beta_total)
+print(conditional.impacts)
+```
 
-- **The direct part is negative in every model**, between −0.027 and −0.034: whatever is assumed about space, municipalities that started lower grew faster.
-- **Growth is spatially dependent.** The spatial parameters are positive (ρ = 0.23 in the lag model, λ = 0.47 in the error model, ρ = 0.44 in the Durbin model), and all three models have a lower AIC than OLS (AIC measures fit with a penalty for extra parameters; lower is better).
-- **The indirect part depends on the model.** In the lag model it has the sign of the direct part by construction, −0.008, and the total is −0.034 (half-life about 16 years). In the Durbin model it is free, and it comes out positive, +0.013: given its own start, a municipality grew faster when its neighbours started *higher*. The total is then −0.021 (half-life about 29 years).
-- The error model has no spillover: it gives another estimate of the same slope, −0.032, with a half-life of about 17 years.
+If you supply custom weights, pass the same weights object in both calls. The `impacts` table includes estimates and standard errors, approximate two-sided normal Wald p-values (`p_direct`, `p_indirect`, `p_total`) and corresponding 5% significance flags. Simulation propagates the full joint covariance, including $\rho$ and its covariance with the regressors; significance is not reported when the standard error is unavailable, such as when fewer than 90% of the simulated draws are in the stable domain.
 
 The Durbin model has the lowest AIC here, with the error model close to it. The cautious summary is a range: the half-life of a gap is between about 16 and 29 years depending on how space enters, and the catch-up itself is in every model. Displaying one of the results gives its figure and reading, for example `models["sdm"]`.
 

@@ -246,8 +246,12 @@ def test_beta_sar_recovers_spatial_lag(sar_growth_panel, grid_gdf, grid_w):
     assert math.isfinite(res.rho)
     assert 0.2 < res.rho < 0.8  # planted rho = 0.5
     assert res.beta_direct == pytest.approx(-0.02, abs=5e-3)
-    # simple-method impacts: direct = b, total = b / (1 - rho)
-    assert res.beta_total == pytest.approx(res.beta_direct / (1.0 - res.rho))
+    fitted = res.models[1]
+    slope = fitted.betas.ravel()[fitted.name_x.index("log_initial")]
+    w = grid_w.full()[0]
+    multiplier = np.linalg.solve(np.eye(grid_w.n) - res.rho * w, slope * np.eye(grid_w.n))
+    assert res.beta_direct == pytest.approx(np.trace(multiplier) / grid_w.n)
+    assert res.beta_total == pytest.approx(multiplier.sum() / grid_w.n)
     assert res.impacts is not None
     assert set(res.impacts["term"]) == {"log_initial"}
     assert res.n_draws == 400

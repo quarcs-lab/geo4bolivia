@@ -347,6 +347,29 @@ def _first_ids(values: Any, k: int = 5) -> list[str]:
     return seen[:k]
 
 
+def _subset_spatial_weights(w, ids):
+    """Restrict/reorder W without losing the original non-binary edge weights."""
+    from libpysal.weights import W
+
+    ids = list(ids)
+    keep = set(ids)
+    original = w.transformations["O"]
+    neighbors, edge_weights = {}, {}
+    for source in ids:
+        edges = [(target, value) for target, value in
+                 zip(w.neighbors[source], original[source], strict=True)
+                 if target in keep]
+        neighbors[source] = [target for target, _ in edges]
+        edge_weights[source] = [value for _, value in edges]
+    out = W(neighbors, edge_weights, id_order=ids, silence_warnings=True)
+    out.transform = w.transform
+    meta = dict(getattr(w, "geo_meta", {}) or {})
+    if meta:
+        meta["n"] = out.n
+        out.geo_meta = meta
+    return out
+
+
 def _align_cross_section(
     df: pd.DataFrame,
     gdf: gpd.GeoDataFrame,
@@ -366,7 +389,7 @@ def _align_cross_section(
     with a note), harmonize the join keys (exact first, then a string-normalized retry
     on zero overlap), account for unmatched ids, order the output rows by ``gdf``,
     drop incomplete cases on ``cols``, and — when rows dropped and a ``w`` is given —
-    restrict the weights with ``w_subset`` and re-apply their transform so
+    restrict the weights and re-apply their transform so
     ``w.n`` always equals the number of output rows.
 
     Parameters
@@ -507,8 +530,6 @@ def _align_cross_section(
     # Restrict the weights to the kept rows and re-apply their transform.
     w_out = w
     if w is not None:
-        from libpysal.weights.util import w_subset
-
         kept = list(complete[gdf_entity])
         if list(w.id_order) != kept:
             not_in_w = [i for i in kept if i not in set(w.id_order)]
@@ -518,12 +539,7 @@ def _align_cross_section(
                     f"{_first_ids(not_in_w)}) — build w from the same gdf"
                 )
             transform = w.transform
-            w_out = w_subset(w, kept, silence_warnings=True)
-            w_out.transform = transform
-            meta = dict(getattr(w, "geo_meta", {}) or {})
-            if meta:
-                meta["n"] = w_out.n
-                w_out.geo_meta = meta
+            w_out = _subset_spatial_weights(w, kept)
             notes.append(
                 f"{func}: restricted the spatial weights to the {len(kept)} aligned "
                 f"unit(s) and re-applied transform {transform!r}"

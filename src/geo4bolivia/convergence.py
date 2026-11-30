@@ -120,8 +120,9 @@ def _finish(result, df: pd.DataFrame, notes: list[str]):
     return dataclasses.replace(out, **changes) if changes else out
 
 
-def beta_convergence(data, variable: str, controls=None, *, first=None, last=None, model: str = "ols", w=None,
-                     fixed_effects=None, vcov: str = "hetero", draws: int = 10_000, seed: int = 12345,
+def beta_convergence(data, variable: str, controls=None, *, first=None, last=None, model: str | None = None, w=None,
+                     spatial: bool = False, weights=None, fixed_effects=None, vcov: str = "hetero",
+                     draws: int = 10_000, seed: int = 12345,
                      min_obs: int = 10, title: str | None = None,
                      map: str | None = None, gdf=None, ref: str | None = None):
     """Beta-convergence: did the units that started lower grow faster between two years?
@@ -137,16 +138,27 @@ def beta_convergence(data, variable: str, controls=None, *, first=None, last=Non
         A numeric, strictly positive column in levels (its logarithm is taken here,
         so do not pass a variable that is already a logarithm)
     controls
-        Numeric column(s) that enter at their value in ``first`` (conditional convergence)
+        Numeric column name or list of names, measured in ``first`` (conditional
+        convergence). No controls by default. Columns enter as supplied, not logged.
+        Only baseline values must be present. Compare specifications on the same
+        units if missing controls or boundaries reduce the sample.
     first, last
         The two years (default: the first and the last year with data)
     model
-        ``"ols"``, or a spatial model estimated on the boundaries' weights: ``"sar"``
+        ``None`` selects OLS unless ``spatial=True``. Or specify ``"ols"`` or a spatial
+        model estimated on the boundaries' weights: ``"sar"``
         (spatial lag of growth), ``"sem"`` (spatial error), ``"slx"`` (spatial lags of the
         regressors) or ``"sdm"`` (spatial Durbin: both lags)
     w
         Spatial weights from ``weights`` for the spatial models (default: queen contiguity
-        among the units with data in both years)
+        among the units in the estimation sample). Supplied weights are ID-aligned and
+        retain their transform and relative edge weights after restriction. Use
+        row-standardized weights for the spatial-lag models.
+    spatial
+        Enable the Spatial Durbin model when ``model`` is omitted. Incompatible
+        with explicit ``model="ols"``; other explicit models retain precedence.
+    weights
+        Alias for ``w``; pass at most one.
     fixed_effects
         Column(s), or coarser scale(s) the units lie in (e.g. the scale above
         them), that enter as dummy variables
@@ -182,15 +194,33 @@ def beta_convergence(data, variable: str, controls=None, *, first=None, last=Non
         line), ``.fig_conditional`` (the same with controls and fixed effects partialled out;
         ``None`` without them), ``.fig_map`` (the map of growth; ``None`` without
         boundaries), ``.gt`` and ``.summary`` (the estimates; the OLS column is always
-        there), ``.impacts`` (every regressor's impacts, spatial models), ``.w_spec``,
+        there), ``.impacts`` (spatial model effects for every regressor, with estimates,
+        standard errors, two-sided normal Wald p-values and 5% significance flags;
+        undefined tests are missing), ``.w_spec``,
         ``.notes`` and ``.interpret()``.
     """
     from ._engine import convergence as engine
 
     what = "beta_convergence"
+    if not isinstance(spatial, (bool, np.bool_)):
+        raise TypeError("spatial must be a boolean")
+    if w is not None and weights is not None:
+        raise ValueError("Pass only one of w and weights")
+    if weights is not None:
+        w = weights
+    if model is None:
+        model = "sdm" if spatial else "ols"
+    elif spatial and model == "ols":
+        raise ValueError("spatial=True is incompatible with model='ols'")
     if model not in engine._BETA_MODELS:
         raise ValueError(f"Unknown model {model!r}; choose from {list(engine._BETA_MODELS)}")
     controls, fixed = _inputs.as_list(controls), _inputs.as_list(fixed_effects)
+    if variable in controls:
+        raise ValueError("The outcome cannot also be a control")
+    if len(set(controls)) != len(controls):
+        raise ValueError("Control names must be unique")
+    if set(controls) & set(fixed):
+        raise ValueError("A column cannot be both a control and fixed effect")
     if isinstance(data, str):
         from . import metadata
         columns = {f["name"] for f in metadata.fields(data, ref=ref)}
@@ -220,6 +250,8 @@ def beta_convergence(data, variable: str, controls=None, *, first=None, last=Non
         raise ValueError(f"{what} compares two years; " + (f"first and last are both {first}" if len(every) > 1
                                                           else f"{variable!r} has data for {every[0]} only"))
     start = df[df[TIME] == first].dropna(subset=[variable, *controls, *fixed])
+    if controls:
+        start = start.loc[np.isfinite(start[controls].to_numpy(dtype=float)).all(axis=1)]
     end = df[(df[TIME] == last) & df[variable].notna()]
     ids = set(start[ENTITY]) & set(end[ENTITY])
     seen = df.loc[df[TIME].isin([first, last]) & df[variable].notna(), ENTITY].nunique()

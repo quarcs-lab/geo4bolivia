@@ -260,3 +260,80 @@ def test_runs_on_the_project_data_without_boundaries_or_weights():
     else:
         with pytest.raises(ValueError, match="at least 6 years"):
             convergence_clubs(dataset, variable)
+
+
+def test_durbin_weighted_baseline_controls_and_exact_impacts(units):
+    from libpysal.weights import W
+    from spreg import ML_Lag
+
+    rng = np.random.default_rng(484)
+    ids = list(units["geo_id"])
+    n = len(ids)
+    # Keep unequal edge magnitudes and a directed link into an island after
+    # complete-case restriction. Reverse W order to exercise ID alignment.
+    neighbors = {key: [ids[(i + 1) % n], ids[(i + 2) % n]] for i, key in enumerate(ids)}
+    neighbors[ids[3]] = [ids[4]]
+    magnitudes = {key: [1.0, 4.0][:len(neighbors[key])] for key in ids}
+    supplied = W(neighbors, magnitudes, id_order=ids[::-1], silence_warnings=True)
+    supplied.transform = "r"
+    kept = [key for key in ids if key != ids[4]]
+    restricted_neigh = {key: [q for q in neighbors[key] if q in kept] for key in kept}
+    restricted_mags = {
+        key: [v for q, v in zip(neighbors[key], magnitudes[key]) if q in kept] for key in kept
+    }
+    reference = W(restricted_neigh, restricted_mags, id_order=kept, silence_warnings=True)
+    reference.transform = "r"
+    w = reference.full()[0]
+    x = rng.normal(size=(len(kept), 2))
+    growth = np.linalg.solve(
+        np.eye(len(kept)) - 0.3 * w,
+        0.2 + x @ [-0.08, 0.3] + w @ x @ [0.12, 0.18] + rng.normal(size=len(kept)) * 0.05,
+    )
+    initial = np.exp(x[:, 0])
+    before = pd.DataFrame({"geo_id": kept, "year": 2000, "y": initial, "x": x[:, 1]})
+    after = before.assign(year=2005, y=initial * np.exp(5 * growth), x=np.nan)
+    frame = pd.concat([before, after, pd.DataFrame({
+        "geo_id": [ids[4], ids[4]], "year": [2000, 2005], "y": [1.0, 2.0], "x": [np.inf, np.nan]
+    })], ignore_index=True).sample(frac=1, random_state=17)
+    result = geo.beta_convergence(frame, "y", controls=["x"], spatial=True,
+                                  weights=supplied, gdf=units, seed=911, draws=100)
+    assert result.model == "sdm"
+    assert result.n_obs == len(kept)
+    assert set(result.df["geo_id"]) == set(kept)
+    assert supplied.transform == "R" and supplied.id_order == ids[::-1]
+    np.testing.assert_allclose(result.df.set_index("geo_id").loc[kept, "x"], x[:, 1])
+
+    fitted = ML_Lag(y=growth[:, None], x=x, w=reference, slx_lags=1,
+                    name_x=["log_initial", "x"], name_y="growth")
+    impacts = result.impacts.set_index("term")
+    assert result.rho == pytest.approx(float(fitted.rho), abs=1e-8)
+
+    def decompose(parameter, j):
+        b, theta, rho = parameter[j], parameter[j + 2], parameter[-1]
+        mat = np.linalg.solve(np.eye(len(kept)) - rho * w, b * np.eye(len(kept)) + theta * w)
+        direct, total = np.trace(mat) / len(kept), mat.sum() / len(kept)
+        return np.array([direct, total - direct, total])
+
+    draws = np.random.default_rng(911).multivariate_normal(fitted.betas.ravel(), fitted.vm, size=100)
+    draws = draws[np.abs(draws[:, -1]) < 1]
+    assert len(draws) >= 90
+    for j, term in enumerate(["log_initial", "x"], start=1):
+        expected = decompose(fitted.betas.ravel(), j)
+        expected_se = np.array([decompose(draw, j) for draw in draws]).std(axis=0, ddof=1)
+        row = impacts.loc[term]
+        np.testing.assert_allclose(row[["direct", "indirect", "total"]].astype(float), expected, atol=1e-8)
+        np.testing.assert_allclose(row[["se_direct", "se_indirect", "se_total"]].astype(float), expected_se,
+                                   rtol=1e-6, atol=1e-8)
+        for effect, val, se in zip(["direct", "indirect", "total"], expected, expected_se, strict=True):
+            p = math.erfc(abs(val / se) / math.sqrt(2))
+            assert row[f"p_{effect}"] == pytest.approx(p, abs=1e-8)
+            assert bool(row[f"significant_{effect}"]) == (p < 0.05)
+
+    absolute = geo.beta_convergence(frame[frame["geo_id"].isin(kept)], "y", model="sdm",
+                                   w=supplied, gdf=units, seed=911, draws=100)
+    assert absolute.n_obs == result.n_obs and not absolute.controls
+    assert absolute.beta_total != pytest.approx(result.beta_total, abs=1e-3)
+    with pytest.raises(ValueError, match="incompatible with model='ols'"):
+        geo.beta_convergence(frame, "y", model="ols", spatial=True)
+    with pytest.raises(ValueError, match="only one of w and weights"):
+        geo.beta_convergence(frame, "y", w=supplied, weights=supplied)
