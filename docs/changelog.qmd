@@ -4,7 +4,7 @@ description: "What changed in each release of geo4bolivia."
 sidebar: false
 ---
 
-## Unreleased
+## 0.9.3 (2026-11-30)
 
 - Beta convergence: use `spatial=True` to select the Spatial Durbin model and `weights=` as an alias for `w=`. No-control OLS remains the default. Optional controls enter at their baseline values.
 - Spatial lag and Durbin impact estimates now include feedback from both the local and spatially lagged regressors. The impact table includes Wald p-values and 5% significance flags; results without reliable simulated standard errors are marked unavailable. ID-aligned custom weights retain relative edge magnitudes when units are dropped.
