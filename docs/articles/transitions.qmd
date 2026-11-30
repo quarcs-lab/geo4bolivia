@@ -241,3 +241,16 @@ With two periods, stay with the description: `rank_mobility` for who moved and b
 - **[Regional inequality](inequality.qmd)**: how unequal the distribution is in each year.
 - **[Exploring the data](exploring.qmd)**: distributions, extremes and trends before any of this.
 - **[Case study: the Sustainable Development Index](case-study-sdg.qmd)**: mobility as one step of a complete analysis.
+
+## References
+
+### Foundations
+
+- Quah, D. T. (1993). [Empirical cross-section dynamics in economic growth](https://doi.org/10.1016/0014-2921(93)90031-5). *European Economic Review*. Motivates studying transitions within a distribution rather than relying on an average growth regression.
+- Rey, S. J. (2001). [Spatial empirics for economic growth and convergence](https://doi.org/10.1111/j.1538-4632.2001.tb00444.x). *Geographical Analysis*. Extends Markov transition matrices to condition on the state of neighbouring regions.
+- Rey, S. J., Murray, A. T., & Anselin, L. (2011). [Visualizing regional income distribution dynamics](https://doi.org/10.1007/s12076-010-0048-2). *Letters in Spatial and Resource Sciences*. Develops ways to visualize geographic mobility and changes in local spatial association.
+
+### Research applications
+
+- Mendez-Guerra, C. (2018). [On the distribution dynamics of human development: Evidence from the metropolitan regions of Bolivia](https://www.accessecon.com/Pubs/EB/2018/Volume38/EB-18-V38-I4-P223.pdf). *Economics Bulletin*. Studies persistence and mobility in Bolivian human development using continuous distribution dynamics, a counterpart to the discrete classes in this article.
+- Yin, K., Li, Y., & Huang, C. (2025). [Spatiotemporal characteristics, regional disparities, and distributional dynamics of China’s economic growth in coastal areas: Evidence from the DMSP-OLS-like data of 114 cities](https://doi.org/10.1007/s00168-025-01423-0). *The Annals of Regional Science*. Compares ordinary and spatial Markov chains for 114 cities using nighttime lights.

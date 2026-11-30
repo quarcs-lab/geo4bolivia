@@ -242,3 +242,16 @@ All of these are associations between measured quantities.
 - **[Regional inequality](inequality.qmd)**: Gini, Theil and the Lorenz curve.
 - **[Regression, panel and spatial models](models.qmd)**: choosing and reading a spatial model.
 - **[The data model](data-model.qmd)**: scales, geo IDs and the two nominal periods.
+
+## References
+
+### Data and methods
+
+- SDSN Bolivia (2026). [Atlas de los ODS en Bolivia 2026](https://atlasods.sdsnbolivia.org/). Start here for the municipal indicators and index methodology. In the package, use `geo.reference_years()` to distinguish nominal years from the underlying indicator dates.
+- OECD & Joint Research Centre (2008). [Handbook on constructing composite indicators](https://doi.org/10.1787/9789264043466-en). OECD Publishing. Explains how indicator selection, normalization and aggregation affect the interpretation of a composite index.
+- For the statistical foundations of the workflow, see the reading lists on [convergence](convergence.qmd#references), [spatial dependence](spatial-dependence.qmd#references), [mobility](transitions.qmd#references), [inequality](inequality.qmd#references) and [spatial models](models.qmd#references).
+
+### Research applications
+
+- Mendez-Guerra, C. (2018). [Beta, sigma and distributional convergence in human development? Evidence from the metropolitan regions of Bolivia](https://www.scielo.org.bo/scielo.php?pid=S2074-47062018000200005&script=sci_arttext). *Latin American Journal of Economic Development*. A Bolivian precedent for distinguishing catch-up, declining dispersion and changes elsewhere in the distribution. It studies a different index and geography.
+- Zhan, X., Zhao, Y., Zhang, H., Long, Y., & Shao, C. (2025). [Spatiotemporal variation and regional disparities analysis of county-level sustainable development in China](https://doi.org/10.1016/j.spc.2025.05.006). *Sustainable Production and Consumption*. An independent application of subnational SDG measurement and comparison across scales.
