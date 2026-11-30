@@ -292,5 +292,13 @@ One caution about this model in particular: the multidimensional poverty index i
 
 ## References
 
-- Fotheringham, A. S., Yang, W., & Kang, W. (2017). Multiscale geographically weighted regression (MGWR). *Annals of the American Association of Geographers*, 107(6), 1247–1265.
-- Oshan, T. M., Li, Z., Kang, W., Wolf, L. J., & Fotheringham, A. S. (2019). mgwr: A Python implementation of multiscale geographically weighted regression for investigating process spatial heterogeneity and scale. *ISPRS International Journal of Geo-Information*, 8(6), 269. <https://doi.org/10.3390/ijgi8060269>
+### Foundations and implementation
+
+- Brunsdon, C., Fotheringham, A. S., & Charlton, M. (1996). [Geographically weighted regression: A method for exploring spatial nonstationarity](https://doi.org/10.1111/j.1538-4632.1996.tb00936.x). *Geographical Analysis*, 28(4), 281–298. Introduces GWR with a common bandwidth.
+- Fotheringham, A. S., Yang, W., & Kang, W. (2017). [Multiscale geographically weighted regression (MGWR)](https://doi.org/10.1080/24694452.2017.1352480). *Annals of the American Association of Geographers*, 107(6), 1247–1265. Allows each coefficient to have its own bandwidth.
+- Oshan, T. M., Li, Z., Kang, W., Wolf, L. J., & Fotheringham, A. S. (2019). [mgwr: A Python implementation of multiscale geographically weighted regression for investigating process spatial heterogeneity and scale](https://doi.org/10.3390/ijgi8060269). *ISPRS International Journal of Geo-Information*, 8(6), 269. Describes the Python implementation behind the package's method.
+
+### Research applications
+
+- Mendez, C., & Sachdeva, M. (2025). [On the political and socioeconomic geography of violence: Spatial heterogeneity and scale effects in Brazil](https://doi.org/10.1080/17421772.2025.2477571). *Spatial Economic Analysis*. Compares OLS, GWR and MGWR and shows why different correlates of violence need not operate at the same scale.
+- Yang, L., Zhang, Y., Zheng, Q., & Jin, M. (2026). [Spatial heterogeneity and drivers of social vulnerability in Chinese floodplains: A PCA-MGWR approach](https://doi.org/10.1038/s41598-026-46528-4). *Scientific Reports*. An independent application comparing global and local models for a multidimensional outcome.

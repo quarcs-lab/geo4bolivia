@@ -337,3 +337,17 @@ Two things to keep in mind with partial coverage. A unit without data is not a n
 - **[Spatial heterogeneity: MGWR](heterogeneity.qmd)**: relationships that change from place to place.
 - **[Analyze](../analyze.qmd)**: all the families on one question.
 - Reference: [`map`](../reference/map.qmd), [`weights`](../reference/weights.qmd), [`connectivity`](../reference/connectivity.qmd), [`moran`](../reference/moran.qmd), [`lisa`](../reference/lisa.qmd).
+
+## References
+
+### Foundations
+
+- Moran, P. A. P. (1950). [Notes on continuous stochastic phenomena](https://doi.org/10.1093/biomet/37.1-2.17). *Biometrika*. The original source for the global measure of spatial autocorrelation.
+- Anselin, L. (1995). [Local indicators of spatial association—LISA](https://doi.org/10.1111/j.1538-4632.1995.tb00338.x). *Geographical Analysis*. Introduces local indicators and shows how they identify spatial clusters and outliers.
+- Rey, S. J., Arribas-Bel, D., & Wolf, L. J. (2023). [Geographic data science with Python](https://geographicdata.science/book/). CRC Press. A practical guide to map classifications, spatial weights, and global and local spatial autocorrelation.
+
+### Research applications
+
+- Mendez, C., & Gonzales, E. (2021). [Human capital constraints, spatial dependence, and regionalization in Bolivia: A spatial clustering approach](https://doi.org/10.18800/economia.202101.007). *Economía*. Uses Moran scatterplots and local spatial association to study human capital constraints across Bolivian municipalities.
+- Mendez, C., Kabiraj, S., & Li, J. (2026). [Regional growth, convergence, and spatial spillovers in India: A reproducible view from outer space](https://doi.org/10.18335/region.v13i2.676). *REGION*. Shows how global and local patterns in regional luminosity can be assessed under alternative spatial weights.
+- Cutrini, E., & Mendez, C. (2023). [Convergence clubs and spatial structural change in the European Union](https://doi.org/10.1016/j.strueco.2023.07.009). *Structural Change and Economic Dynamics*. Uses global and local spatial dependence to locate clusters across European regions.

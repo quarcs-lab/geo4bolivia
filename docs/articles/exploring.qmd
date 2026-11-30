@@ -262,3 +262,18 @@ To compare departments, either ask for the mean of the municipalities explicitly
 - **[Regional inequality](../articles/inequality.qmd)**: measuring the gaps this article described by eye.
 - **[Convergence](../articles/convergence.qmd)**: did the municipalities that started worse off catch up?
 - **[Explore](../explore.qmd)**: the same functions, one by one.
+
+## References
+
+### Foundations
+
+- Anscombe, F. J. (1973). [Graphs in statistical analysis](https://doi.org/10.1080/00031305.1973.10478966). *The American Statistician*. Shows why similar means and correlations can conceal very different patterns in scatterplots.
+- Tukey, J. W. (1977). [Exploratory data analysis](https://books.google.com/books/about/Exploratory_Data_Analysis.html?id=ggWJ0AEACAAJ). Addison-Wesley. A foundational guide to inspecting distributions, unusual observations and transformations.
+- Henderson, J. V., Storeygard, A., & Weil, D. N. (2012). [Measuring economic growth from outer space](https://doi.org/10.1257/aer.102.2.994). *American Economic Review*. Introduces nighttime lights as a proxy for economic activity, not a direct measure of poverty or income.
+- Alkire, S., & Foster, J. (2011). [Counting and multidimensional poverty measurement](https://doi.org/10.1016/j.jpubeco.2010.11.006). *Journal of Public Economics*. A foundation for combining deprivations into a multidimensional poverty measure; the package metadata describe how the specific Bolivian measure was built.
+
+### Research applications
+
+- Patnaik, A., & Mendez, C. (2024). [Exploring economic activity from outer space: A Python notebook for processing and analyzing satellite nighttime lights](https://doi.org/10.18335/region.v11i1.493). *REGION*. A reproducible walkthrough of maps, time series and comparisons with regional economic data.
+- Khoun, T., Poortinga, A., Thwal, N. S., González de Alba, I., McMahon, A., & Mendez, C. (2025). [Mapping the dimensions of poverty through big data, socioeconomic surveys and machine learning in Cambodia](https://doi.org/10.1007/s11205-025-03718-3). *Social Indicators Research*. A recent application that compares satellite and other spatial predictors with survey-based measures of deprivation; it goes beyond the descriptive correlations in this article.
+- Peñafiel, M. (2026). [From the census to satellites: New tools for measuring poverty in Ecuador](https://estudioseconomicos.bce.fin.ec/index.php/RevistaCE/article/view/518). *Cuestiones Económicas*. Uses census measures and nighttime light to study poverty at parish level, illustrating the difference between a proxy and the census outcome.

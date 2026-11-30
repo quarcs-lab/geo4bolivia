@@ -290,3 +290,20 @@ Four clubs again, but not the same ones: the largest now holds 266 municipalitie
 - **[Maps and spatial dependence](spatial-dependence.qmd)**: the weights behind the spatial models, Moran's I and LISA.
 - **[Regression, panel and spatial models](models.qmd)**: direct and indirect impacts in general, and how to choose a spatial model.
 - **[Case study: the Sustainable Development Index](case-study-sdg.qmd)**: convergence as one step of a complete analysis.
+
+## References
+
+### Foundations
+
+- Barro, R. J., & Sala-i-Martin, X. (1992). [Convergence](https://doi.org/10.1086/261816). *Journal of Political Economy*. The classic growth-on-initial-income regression and the role of conditioning variables.
+- Friedman, M. (1992). [Do old fallacies ever die?](https://www.jstor.org/stable/2727976) *Journal of Economic Literature*. Explains why a negative growth-on-initial-level slope need not imply falling dispersion.
+- Phillips, P. C. B., & Sul, D. (2007). [Transition modeling and econometric convergence tests](https://doi.org/10.1111/j.1468-0262.2007.00811.x). *Econometrica*. Develops the log-*t* test and the approach to identifying convergence clubs in a panel.
+- LeSage, J. P., & Pace, R. K. (2009). [Introduction to spatial econometrics](https://www.routledge.com/Introduction-to-SpatialEconometrics/LeSage-Pace/p/book/9781420064247). CRC Press. Explains why coefficients in spatial lag and Durbin models are not marginal impacts, and how to calculate direct, indirect and total effects.
+
+### Research applications
+
+- Mendez-Guerra, C. (2018). [Beta, sigma and distributional convergence in human development? Evidence from the metropolitan regions of Bolivia](https://www.scielo.org.bo/scielo.php?pid=S2074-47062018000200005&script=sci_arttext). *Latin American Journal of Economic Development*. Compares catching up, falling dispersion and distributional change in a Bolivian setting.
+- Ursavaş, U., & Mendez, C. (2023). [Regional income convergence and conditioning factors in Turkey: Revisiting the role of spatial dependence and neighbor effects](https://doi.org/10.1007/s00168-022-01168-0). *The Annals of Regional Science*. A provincial study that compares convergence specifications with conditioning factors and accounts for neighbours.
+- Cutrini, E., & Mendez, C. (2023). [Convergence clubs and spatial structural change in the European Union](https://doi.org/10.1016/j.strueco.2023.07.009). *Structural Change and Economic Dynamics*. An application of club convergence with a separate analysis of the spatial and sectoral factors associated with club membership.
+- Mendez, C., Kabiraj, S., & Li, J. (2026). [Regional growth, convergence, and spatial spillovers in India: A reproducible view from outer space](https://doi.org/10.18335/region.v13i2.676). *REGION*. A recent reproducible comparison of regional convergence and spillover models using nighttime lights.
+- Pourpakdelfekr, T., & Syrovátka, M. (2026). [Multispeed Europe: Human development index convergence clubs across subnational regions](https://doi.org/10.1080/00343404.2026.2632887). *Regional Studies*. Applies the Phillips–Sul method to regional human development rather than GDP.

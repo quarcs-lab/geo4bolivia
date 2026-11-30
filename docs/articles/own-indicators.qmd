@@ -329,3 +329,15 @@ On the 501 cells with data, population is positively but weakly clustered (I = 0
 - **[Maps and spatial dependence](../articles/spatial-dependence.qmd)**: Moran's I and local clusters, explained.
 - **[Regression, panel and spatial models](../articles/models.qmd)**: use your indicator as an explanatory variable.
 - **[Function reference](../reference/index.qmd)**: `link`, `check`, `zonal`, `combine`, `aggregate`, `overlay` and `save`.
+
+## References
+
+### Foundations
+
+- Goodchild, M. F., & Lam, N. S.-N. (1980). [Areal interpolation: A variant of the traditional spatial problem](https://experts.azregents.edu/en/publications/areal-interpolation-a-variant-of-the-traditional-spatial-problem/). *Geo-Processing*. Introduces the problem of transferring observations between different sets of zones.
+- Goodchild, M. F., Anselin, L., & Deichmann, U. (1993). [A framework for the areal interpolation of socioeconomic data](https://doi.org/10.1068/a250383). *Environment and Planning A*. Distinguishes counts from rates and shows how auxiliary information can improve on a uniform-area assumption.
+
+### Research applications
+
+- Patnaik, A., & Mendez, C. (2024). [Exploring economic activity from outer space: A Python notebook for processing and analyzing satellite nighttime lights](https://doi.org/10.18335/region.v11i1.493). *REGION*. Shows how to turn nighttime-light rasters into regional data and examine the resulting indicators.
+- Khoun, T., Poortinga, A., Thwal, N. S., González de Alba, I., McMahon, A., & Mendez, C. (2025). [Mapping the dimensions of poverty through big data, socioeconomic surveys and machine learning in Cambodia](https://doi.org/10.1007/s11205-025-03718-3). *Social Indicators Research*. A recent example of combining gridded predictions with building footprints to construct small-area indicators. This is an alternative to simple area weighting, not the algorithm used by `geo.overlay()`.

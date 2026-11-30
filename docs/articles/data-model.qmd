@@ -379,3 +379,17 @@ Replace `main` in the URL with a release tag for a frozen version. What the pack
 - **[Building your own indicators](../articles/own-indicators.qmd)**: bring a table or a raster of your own onto the geo IDs, and move data across scales.
 - **[Get started](../get-started.qmd)**: from finding a variable to a first spatial result.
 - **[Function reference](../reference/index.qmd)**: every option of the functions used here.
+
+## References
+
+### Foundations
+
+- Wickham, H. (2014). [Tidy data](https://doi.org/10.18637/jss.v059.i10). *Journal of Statistical Software*. Explains why one observation per row and one variable per column make panels easier to join and audit.
+- Goodchild, M. F., & Lam, N. S.-N. (1980). [Areal interpolation: A variant of the traditional spatial problem](https://experts.azregents.edu/en/publications/areal-interpolation-a-variant-of-the-traditional-spatial-problem/). *Geo-Processing*. Explains why moving counts between nonmatching boundaries requires assumptions about their distribution.
+
+### Data and applications
+
+- Mendez, C., & Gonzales, E. (2021). [Human capital constraints, spatial dependence, and regionalization in Bolivia: A spatial clustering approach](https://doi.org/10.18800/economia.202101.007). *Economía*. A municipal study using 339 units; its estimates should not be joined to the newer 343-unit geography by name alone.
+- Smits, J., & Permanyer, I. (2019). [The subnational human development database](https://doi.org/10.1038/sdata.2019.38). *Scientific Data*. A research example of constructing comparable subnational indicators across countries and years.
+- SDSN Bolivia (2026). [Municipal boundaries technical sheet](https://sdsnbolivia.org/wp-content/uploads/2026/02/Ficha-de-informacion-Limites-municipales.pdf). Documents the updated 343-unit source geography and its population fields. Consult each package dataset's `geo.info()` entry for its actual map, sources and reference years.
+- SDSN Bolivia (2025). [Datos para el desarrollo: Una nueva base para el Atlas Municipal de los ODS](https://sdsnbolivia.org/datos-para-el-desarrollo-una-nueva-base-para-el-atlas-municipal-de-los-ods/). Describes preparing population estimates and boundaries for the updated atlas.

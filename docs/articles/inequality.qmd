@@ -277,3 +277,17 @@ For population the departments hold 6 to 7% of the inequality between municipali
 - **[Exploring the data](exploring.qmd)**: distributions and summaries before any index.
 - **[Analyze](../analyze.qmd)**: all the families on one question.
 - Reference: [`inequality`](../reference/inequality.qmd), [`theil_decomposition`](../reference/theil_decomposition.qmd).
+
+## References
+
+### Foundations
+
+- Lorenz, M. O. (1905). [Methods of measuring the concentration of wealth](https://doi.org/10.1080/15225437.1905.10503443). *Publications of the American Statistical Association*. The original cumulative-share curve underlying the Gini coefficient.
+- Theil, H. (1967). *Economics and information theory*. North-Holland. Introduces the entropy-based inequality measure used in the decomposition.
+- Shorrocks, A. F. (1980). [The class of additively decomposable inequality measures](https://doi.org/10.2307/1913126). *Econometrica*. Gives the formal basis for splitting measures in the generalized entropy family, including Theil, into within- and between-group contributions.
+- Rey, S. J., & Smith, R. J. (2013). [A spatial decomposition of the Gini coefficient](https://doi.org/10.1007/s12076-012-0086-z). *Letters in Spatial and Resource Sciences*. Shows how differences between neighbours and non-neighbours contribute to the overall Gini.
+
+### Research applications
+
+- Glawe, L., & Mendez, C. (2025). [Harmonized luminosity and economic activity across provinces in China: Cross-sectional differences, regional time series, and inequality dynamics](https://doi.org/10.1080/00036846.2024.2439583). *Applied Economics*. Compares the inequality dynamics obtained using provincial GDP and alternative night-light measures.
+- Rey, S. J. (2025). [Spatial inequality](https://openjournals.wu.ac.at/ojs/index.php/region/article/view/563). *REGION*. Uses Mexican regional incomes to show what conventional inequality measures miss when they ignore geography.
