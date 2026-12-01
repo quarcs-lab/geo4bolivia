@@ -24,7 +24,7 @@ The answers can differ. Units that start lower can grow faster while the gaps be
 
 ```{python}
 #| eval: false
-!pip install -q "geo4bolivia @ git+https://github.com/quarcs-lab/geo4bolivia.git@main"
+!pip install -q geo4bolivia==0.9.4
 ```
 
 ```{python}

@@ -4,7 +4,7 @@ description: "What changed in each release of geo4bolivia."
 sidebar: false
 ---
 
-## Unreleased
+## 0.9.4 (2026-12-01)
 
 - Sigma convergence accepts two periods. The endpoint summary reports initial and final dispersion, final-minus-initial change and its direction. The plot shows unconnected observations and no trend is fitted. The three-or-more-period analysis is unchanged.
 
