@@ -17,14 +17,14 @@ image-alt: "Meandering rose and turquoise rivers of the Bolivian lowlands joinin
 | Question | Method | Function | Years needed |
 | --- | --- | --- | --- |
 | Do units that start lower grow faster? | β-convergence | `geo.beta_convergence` | 2 |
-| Is the dispersion across units falling? | σ-convergence | `geo.sigma_convergence` | 3 or more |
+| Is the dispersion across units falling? | σ-convergence | `geo.sigma_convergence` | 2 for comparison; 3 or more for a trend |
 | Do units head for one common path, or for several? | Convergence clubs | `geo.convergence_clubs` | 6 or more |
 
 The answers can differ. Units that start lower can grow faster while the gaps between units stay as wide as before, and dispersion can fall across the whole country while groups of units stay apart. This article runs the three methods on the observatory's data and reads each result.
 
 ```{python}
 #| eval: false
-!pip install -q geo4bolivia==0.9.3
+!pip install -q "geo4bolivia @ git+https://github.com/quarcs-lab/geo4bolivia.git@main"
 ```
 
 ```{python}
@@ -170,22 +170,20 @@ A negative β also does not mean that dispersion fell: units can swap positions 
 
 **σ-convergence** looks at the whole distribution instead of each unit's growth: it measures the dispersion across units in every year (the standard deviation of the logarithm, and two more measures) and estimates its trend. A falling dispersion means the units are becoming more alike.
 
-A trend needs at least three years, and the SDG data have two. The function says so, and says where to go instead:
+### Two periods: compare endpoints
+
+The SDG Atlas has two periods. Use `sigma_convergence()` to compare the same municipalities at both endpoints. The plot shows the observed points without a connecting line or fitted trend.
 
 ```{python}
-try:
-    geo.sigma_convergence(ids, "index_sdg")
-except ValueError as error:
-    print(error)
+sigma_ids = geo.sigma_convergence(ids, "index_sdg")
+sigma_ids.fig
 ```
-
-With two years, compare the dispersion of each directly, with `geo.inequality()`:
 
 ```{python}
-geo.inequality(ids, "index_sdg", measures=("gini", "cv")).df
+sigma_ids.summary[["measure", "initial", "final", "change", "direction"]]
 ```
 
-Both measures are lower in the second period: the Gini index went from 0.065 to 0.049 and the coefficient of variation (the standard deviation divided by the mean) from 0.116 to 0.088. So for this index, lower starters grew faster *and* the municipalities ended closer together. Two points do not make a trend, though, and the [inequality article](inequality.qmd) goes further.
+`change` is the final dispersion minus the initial dispersion, not an annual rate. The summary reports whether each measure fell, rose or stayed unchanged. Trend slopes, standard errors, p-values and R² are unavailable: two observations cannot establish a time trend or support trend inference. As in the longer-panel analysis, dispersion is computed on the **log** of the variable. The [inequality article](inequality.qmd) shows how to compare inequality measures on the index in its original units instead.
 
 ### A panel with many years
 
@@ -278,7 +276,7 @@ Four clubs again, but not the same ones: the largest now holds 266 municipalitie
 
 - **β-convergence** (`geo.beta_convergence`, two years): the Sustainable Development Index grew faster where it started lower, with a slope of −0.029 and a half-life of about 20 years; the result holds within departments and in the spatial models, where the half-life ranges with the assumed model and controls.
 - With two periods, regression to the mean and measurement error can produce a negative β on their own. Check dispersion as well.
-- **σ-convergence** (`geo.sigma_convergence`, three or more years): the dispersion of log night-time lights per capita fell by 2.8% per year between 2012 and 2020 among 322 municipalities. Look at the path as well as the slope.
+- **σ-convergence** (`geo.sigma_convergence`): compare observed dispersion with two years; fit a trend with at least three usable years. For a longer-panel example, the dispersion of log night-time lights per capita fell by 2.8% per year between 2012 and 2020 among 322 municipalities. Look at the path as well as the slope.
 - **Convergence clubs** (`geo.convergence_clubs`, six or more years): one common path for lights per capita is rejected; the method finds four clubs, whose membership changes with the settings.
 - `beta_convergence` and `sigma_convergence` take levels; `convergence_clubs` takes the variable as given.
 - All of these are descriptions of how the units moved. None of them says what made them move.

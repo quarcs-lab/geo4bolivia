@@ -285,7 +285,8 @@ def sigma_convergence(data, variable: str, *, first=None, last=None, vcov: str =
     """Sigma-convergence: does the dispersion of a variable across units fall over time?
 
     Measures the dispersion of the logarithm of ``variable`` in every year, on the units
-    observed in all of them, and estimates its trend. A negative trend is convergence.
+    observed in all of them. With two years it reports the observed change; with three
+    or more usable years it can estimate a trend. A negative trend is convergence.
 
     Parameters
     ----------
@@ -294,8 +295,8 @@ def sigma_convergence(data, variable: str, *, first=None, last=None, vcov: str =
     variable
         A numeric, strictly positive column in levels (its logarithm is taken here)
     first, last
-        The first and last year to use (default: every year with data). The
-        trend needs at least three years
+        The first and last year to use (default: every year with data). At
+        least two years are required; a trend needs three positive, finite dispersions
     vcov
         Standard errors of the trend: ``"hetero"`` (robust, HC1) or ``"iid"``
     title
@@ -309,18 +310,19 @@ def sigma_convergence(data, variable: str, *, first=None, last=None, vcov: str =
         same for the Gini index (``.gini_slope``...) and the coefficient of variation
         (``.cv_slope``...), ``.n_units``, ``.n_periods``, ``.df`` (one row per year:
         ``n_units``, ``mean``, ``std``, ``gini`` and ``cv`` of the logarithm), ``.fig``
-        (dispersion over time with the fitted trends), ``.gt`` and ``.summary`` (one row per
-        measure), ``.notes`` (among them the units left out for lack of data) and
-        ``.interpret()``.
+        (dispersion over time), ``.gt``, ``.summary`` (one row per measure), ``.notes`` and
+        ``.interpret()``. With two years the figure shows markers only, the trend
+        statistics are NaN, and the summary adds ``initial``, ``final``, ``change``
+        (final minus initial), and ``direction`` (fell, rose, unchanged, or unavailable).
     """
     from ._engine import convergence as engine
 
     what = "sigma_convergence"
     df = _inputs.panel(data, variable, ref=ref)
     first, last, years = _span(df, variable, first, last, what)
-    if len(years) < 3:
-        raise _too_short(what, "estimates the trend of dispersion over time", 3, variable, years,
-                         "To compare the dispersion of two years, use inequality.", ref)
+    if len(years) < 2:
+        raise _too_short(what, "compares dispersion over time", 2, variable, years,
+                         "Use at least two different years with data.", ref)
     df, notes = _balanced(df, variable, years, what)
     _positive(df, variable, what)
     notes += _logged(df, variable, what)

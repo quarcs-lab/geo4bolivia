@@ -152,17 +152,63 @@ def test_sigma_keeps_the_units_observed_every_year(holes):
     assert res.notes == ("5 of 64 units were left out: no data for 'gdppc' in every year from 2000 to 2005",)
 
 
-def test_sigma_says_what_a_short_panel_lacks(growth_panel):
-    two = growth_panel[growth_panel["year"].isin([2000, 2005])]
-    with pytest.raises(ValueError) as error:
-        sigma_convergence(two, "gdppc")
-    message = str(error.value)
-    assert "at least 3 years" in message and "'gdppc' has 2 (2000, 2005)" in message and "inequality" in message
-    if DATASETS:                                # with the project's catalog, the datasets that are long enough
-        assert ("Datasets with at least 3 years" in message) == any(
-            len(metadata.resource_years(metadata.resource(d))) >= 3 for d in DATASETS)
-    with pytest.raises(ValueError, match="at least 3 years"):
-        sigma_convergence(growth_panel, "gdppc", first=2003, last=2004)
+@pytest.mark.parametrize(
+    ("scale", "direction"), [(0.5, "fell"), (2.0, "rose"), (1.0, "unchanged"), (0.0, "fell")]
+)
+def test_sigma_two_endpoint_changes_without_trend(scale, direction):
+    logs = np.array([3.0, 4.0, 5.0])
+    end = logs.mean() + scale * (logs - logs.mean())
+    # Reversed input order and nonconsecutive years must still report final minus initial.
+    panel = pd.DataFrame({
+        "geo_id": ["a", "b", "c"] * 2, "year": [2024] * 3 + [2012] * 3,
+        "value": np.exp(np.r_[end, logs]),
+    })
+    res = geo.sigma_convergence(panel, "value")
+    summary = res.tidy().set_index("measure")
+    assert res.n_periods == 2 and res.n_units == 3
+    assert res.df["year"].tolist() == [2012, 2024]
+    assert summary.loc["std", "initial"] == pytest.approx(1.0)
+    assert summary.loc["std", "final"] == pytest.approx(scale)
+    assert summary.loc["std", "change"] == pytest.approx(scale - 1.0)
+    assert summary.loc["cv", "change"] == pytest.approx((scale - 1.0) / 4)
+    assert summary["direction"].eq(direction).all()
+    assert summary[["slope", "se", "pvalue", "r2", "converging"]].isna().all().all()
+    assert all(math.isnan(getattr(res, f"{measure}_{stat}"))
+               for measure in ("std", "gini", "cv") for stat in ("slope", "se", "pvalue", "r2"))
+    assert res.models == []
+    assert len(res.fig.data) == 2
+    assert all(trace.mode == "markers" and list(trace.x) == [2012, 2024] for trace in res.fig.data)
+    assert "descriptive comparison only" in res.gt.as_raw_html()
+    assert "No trend or significance test" in res.interpret()
+    assert direction in res.interpret()
+
+
+def test_sigma_two_year_window_uses_common_units(holes):
+    full = sigma_convergence(holes, "gdppc")
+    res = sigma_convergence(holes, "gdppc", first=2004, last=2005)
+    assert res.n_units == 59
+    assert any("5 of 64 units were left out" in note for note in res.notes)
+    pd.testing.assert_frame_equal(res.df, full.df.tail(2).reset_index(drop=True))
+
+
+def test_sigma_two_years_preserves_unavailable_metrics():
+    panel = pd.DataFrame({
+        "geo_id": ["a", "b"] * 2, "year": [2012, 2012, 2024, 2024],
+        "value": [0.2, 0.5, 0.3, 0.5],
+    })
+    with pytest.warns(UserWarning):
+        res = sigma_convergence(panel, "value")
+    summary = res.summary.set_index("measure")
+    assert summary.loc["std", "direction"] == "fell"
+    assert summary.loc[["gini", "cv"], "direction"].eq("unavailable").all()
+    assert summary.loc[["gini", "cv"], "change"].isna().all()
+    assert len(res.fig.data) == 1 and res.fig.data[0].mode == "markers"
+
+
+def test_sigma_one_year_still_requires_two_years(growth_panel):
+    one = growth_panel[growth_panel["year"] == 2000]
+    with pytest.raises(ValueError, match=r"at least 2 years.*has 1 \(2000\)"):
+        sigma_convergence(one, "gdppc")
 
 
 # --- clubs -----------------------------------------------------------------------------------
