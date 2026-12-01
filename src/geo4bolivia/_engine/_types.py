@@ -382,6 +382,9 @@ class SigmaConvergenceResult(Interpretable):
     series with fitted trend overlays; ``gt`` / ``summary`` the trend table (one row per
     measure: ``measure``, ``slope``, ``se``, ``pvalue``, ``r2``, ``n_periods_used``,
     ``converging``). ``models`` holds the fitted statsmodels trend model(s).
+    With two periods, only the observed points are plotted and the summary adds
+    ``initial``, ``final``, ``change`` (final minus initial), and ``direction``. No
+    models are fitted and the trend-based ``converging`` flag is unavailable.
 
     The scalar fields report the OLS trend of each measure's **log dispersion** on time:
     a **negative** slope is σ-convergence. A measure's scalars are ``nan`` when its

@@ -424,9 +424,14 @@ def test_sigma_nonpositive_raises(convergence_panel):
 
 
 def test_sigma_too_few_periods_raises(convergence_panel):
-    short = convergence_panel[convergence_panel["year"] <= 2001]
-    with pytest.raises(ValueError, match="periods"):
+    short = convergence_panel[convergence_panel["year"] == 2000]
+    with pytest.raises(ValueError, match="need >= 2 periods"):
         analyze_sigma_convergence(short, "gdppc", entity="unit", time="year")
+    with pytest.raises(ValueError, match="need >= 3 periods"):
+        analyze_sigma_convergence(
+            convergence_panel, "gdppc", entity="unit", time="year", start=2000, end=2001,
+            min_periods=3,
+        )
 
 
 def test_sigma_duplicates_warn_and_note(convergence_panel):

@@ -17,8 +17,9 @@ workflow of the source paper's Table 1.
 :func:`analyze_sigma_convergence` takes the complementary **σ-convergence** view: it
 tracks the *cross-sectional dispersion* of the variable's **log** over time — the
 standard deviation, the Gini index and the coefficient of variation — and tests whether
-that dispersion shrinks via an OLS trend of the **log dispersion** on time. A negative
-trend is σ-convergence (the distribution is narrowing).
+that dispersion shrinks via an OLS trend of the **log dispersion** on time when
+there are at least three usable periods. With two periods it reports endpoint
+changes only. A negative trend is σ-convergence (the distribution is narrowing).
 
 Both analyses take the variable in **levels** (e.g. GDP per capita, nighttime lights per
 capita) and handle the logs internally, so the growth rate is the annualized
@@ -1197,12 +1198,13 @@ def _sigma_fig(
     fig = make_subplots(specs=[[{"secondary_y": True}]])
     tv = tab[time].to_numpy(dtype=float)
     std_color, gini_color = color_for(0), color_for(1)
+    observed_mode = "markers" if len(tab) == 2 else "lines+markers"
 
     fig.add_trace(
         go.Scatter(
             x=tv,
             y=tab["std"].to_numpy(dtype=float),
-            mode="lines+markers",
+            mode=observed_mode,
             name="Std. dev.",
             line={"color": std_color, "width": 2},
             marker={"color": std_color, "size": 7},
@@ -1217,7 +1219,7 @@ def _sigma_fig(
             go.Scatter(
                 x=tv,
                 y=gini_v,
-                mode="lines+markers",
+                mode=observed_mode,
                 name="Gini index",
                 line={"color": gini_color, "width": 2},
                 marker={"color": gini_color, "size": 7},
@@ -1256,7 +1258,8 @@ def _sigma_fig(
         bordercolor="rgba(0,0,0,0.2)",
         borderwidth=1,
         bgcolor=ANNOTATION_BG,
-        text="<br>".join(_sigma_annotation(trends, len(tab))),
+        text=("Two observed periods; no trend fitted" if len(tab) == 2
+              else "<br>".join(_sigma_annotation(trends, len(tab)))),
         **corner,
     )
     apply_default_layout(
@@ -1283,12 +1286,13 @@ def _sigma_fig(
 
 
 def _sigma_summary_and_gt(
+    tab: pd.DataFrame,
     trends: dict[str, tuple],
     var_label: str,
     n_periods: int,
     n_units: int,
 ) -> tuple[pd.DataFrame, Any]:
-    """Build the numeric ``summary`` frame and its Great-Tables trend rendering."""
+    """Build the numeric summary and its Great Tables rendering."""
     from great_tables import GT
 
     def converging(slope: float) -> bool:
@@ -1310,6 +1314,45 @@ def _sigma_summary_and_gt(
         if not math.isfinite(value):
             return "—"
         return f"{value:.3f}" if dp else f"{value:.4g}"
+
+    if n_periods == 2:
+        initial, final = tab.loc[:, list(_SIGMA_MEASURES)].to_numpy(dtype=float)
+        available = np.isfinite(initial) & np.isfinite(final)
+        changes = np.full(len(_SIGMA_MEASURES), np.nan)
+        changes[available] = final[available] - initial[available]
+        directions = [
+            "unavailable" if not math.isfinite(change) else
+            "fell" if change < 0 else "rose" if change > 0 else "unchanged"
+            for change in changes
+        ]
+        summary = summary.assign(
+            converging=pd.Series(pd.NA, index=summary.index, dtype="boolean"),
+            initial=initial,
+            final=final,
+            change=changes,
+            direction=directions,
+        )
+        disp = pd.DataFrame(
+            {
+                "Measure": [_SIGMA_LABELS[m] for m in _SIGMA_MEASURES],
+                "Initial": [fmt(value) for value in initial],
+                "Final": [fmt(value) for value in final],
+                "Change (final − initial)": [fmt(value) for value in changes],
+                "Direction": directions,
+            }
+        )
+        gt = (
+            GT(disp, rowname_col="Measure")
+            .tab_header(
+                title=f"σ-convergence: {var_label}",
+                subtitle=f"Observed endpoint comparison, {n_units} units",
+            )
+            .tab_source_note(
+                "Dispersion is measured on the log of the variable. Two periods "
+                "give a descriptive comparison only; trend statistics are unavailable."
+            )
+        )
+        return summary, gt
 
     disp = pd.DataFrame(
         {
@@ -1351,7 +1394,7 @@ def analyze_sigma_convergence(
     time: str | None = None,
     start: float | None = None,
     end: float | None = None,
-    min_periods: int = 3,
+    min_periods: int = 2,
     vcov: str = "hetero",
     title: str | None = None,
 ) -> SigmaConvergenceResult:
@@ -1381,8 +1424,8 @@ def analyze_sigma_convergence(
         Optional first and last period to include. Default to the full range; the
         retained window must still be balanced.
     min_periods
-        Minimum number of periods required to estimate a dispersion trend (at
-        least 3).
+        Minimum number of observed periods to accept (at least 2). A trend
+        still needs at least three positive, finite dispersion values.
     vcov
         Standard errors of the trend regressions: ``"hetero"`` (HC1, default) or
         ``"iid"``. Does not change the point estimates.
@@ -1397,7 +1440,9 @@ def analyze_sigma_convergence(
         the left axis, Gini on the right, with fitted trend overlays); the trend table
         ``gt`` / ``summary``; the fitted trend ``models``; and the headline trend
         scalars (``std_slope`` / ``std_se`` / ``std_pvalue`` / ``std_r2`` plus the
-        ``gini_*`` and ``cv_*`` counterparts). ``notes`` records any degraded measure.
+        ``gini_*`` and ``cv_*`` counterparts). With two periods only, the figure
+        shows unconnected observations, the summary reports the observed endpoint
+        changes, and trend statistics are unavailable. ``notes`` records any degraded measure.
 
     Raises
     ------
@@ -1514,10 +1559,9 @@ def analyze_sigma_convergence(
             f"{func}: need >= 2 units to measure cross-sectional dispersion; "
             f"got {n_units}"
         )
-    if n_periods < max(3, min_periods):
+    if n_periods < max(2, min_periods):
         raise ValueError(
-            f"{func}: need >= {max(3, min_periods)} periods to estimate a dispersion "
-            f"trend; got {n_periods}"
+            f"{func}: need >= {max(2, min_periods)} periods to compare dispersion; got {n_periods}"
         )
 
     tab = _period_table(work, "_gm_log", time)
@@ -1544,12 +1588,15 @@ def analyze_sigma_convergence(
         notes.append(msg)
 
     trends = {m: _dispersion_trend(tab, m, time, vcov) for m in _SIGMA_MEASURES}
-    for m in _SIGMA_MEASURES:
-        if trends[m][0] is None:
-            notes.append(
-                f"{func}: fewer than 3 periods with a positive {m}; its trend was "
-                "not estimated"
-            )
+    if n_periods == 2:
+        notes.append(f"{func}: two observed periods; only endpoint changes were computed, no trend was estimated")
+    else:
+        for m in _SIGMA_MEASURES:
+            if trends[m][0] is None:
+                notes.append(
+                    f"{func}: fewer than 3 periods with a positive {m}; its trend was "
+                    "not estimated"
+                )
 
     fig = _sigma_fig(
         tab,
@@ -1559,7 +1606,7 @@ def analyze_sigma_convergence(
         var_label,
         title if title is not None else f"σ-convergence: {var_label}",
     )
-    summary, gt = _sigma_summary_and_gt(trends, var_label, n_periods, n_units)
+    summary, gt = _sigma_summary_and_gt(tab, trends, var_label, n_periods, n_units)
     models = [trends[m][0] for m in _SIGMA_MEASURES if trends[m][0] is not None]
 
     return SigmaConvergenceResult(

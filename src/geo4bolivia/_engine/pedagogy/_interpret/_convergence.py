@@ -144,6 +144,23 @@ def interpret_sigma_convergence(result: Any, *, lang: str = "en") -> str:
     gini_slope = float(getattr(result, "gini_slope", float("nan")))
     cv_slope = float(getattr(result, "cv_slope", float("nan")))
 
+    summary = getattr(result, "summary", None)
+    if n_periods == 2 and summary is not None and "direction" in summary:
+        labels = {"std": "Standard deviation", "gini": "Gini index", "cv": "Coefficient of variation"}
+        lines = [f"Across {n_units:,} units, the observed dispersion of log **{var}** changed as follows:"]
+        for row in summary.itertuples(index=False):
+            label = labels[row.measure]
+            if row.direction == "unavailable":
+                lines.append(f"- {label}: endpoint change unavailable.")
+            else:
+                movement = "was unchanged" if row.direction == "unchanged" else row.direction
+                lines.append(
+                    f"- {label}: {movement} from {fmt_num(row.initial)} to {fmt_num(row.final)} "
+                    f"(final minus initial: {row.change:+.4g})."
+                )
+        lines += ["", "Two observed periods do not establish a trend. No trend or significance test was estimated."]
+        return "\n".join(lines)
+
     lines: list[str]
     if not math.isfinite(std_slope):
         lines = [
