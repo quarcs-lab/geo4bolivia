@@ -61,6 +61,21 @@ h2 {
 .table thead th {
   border-bottom: 2px solid $turquoise;
 }
+// Markdown tables in a box that scrolls sideways (table-scroll.lua): on a phone a wide table
+// scrolls by itself instead of widening the page
+.g4-table-scroll {
+  overflow-x: auto;
+}
+// Inline code wraps at its spaces (Bootstrap keeps it on one line), so a long call in the text
+// never widens the page on a phone; code blocks (pre > code) keep their own scrolling
+:not(pre) > code {
+  white-space: pre-wrap;
+}
+// A displayed equation wider than the screen scrolls by itself
+mjx-container[display="true"] {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
 .cell-output-display .dataframe {
   color: $g4-text;
   th, td {

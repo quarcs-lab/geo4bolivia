@@ -94,6 +94,10 @@ execute:
   freeze: auto
   warning: false
 
+# Markdown tables scroll sideways in their own box on a phone (table-scroll.lua)
+filters:
+  - table-scroll.lua
+
 format:
   html:
     # Dark is listed first, so the site opens dark; the navbar toggle switches to light
