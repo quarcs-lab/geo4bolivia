@@ -9,7 +9,7 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from . import _inputs
+from . import _inputs, _time
 
 ENTITY, TIME = _inputs.ENTITY, _inputs.TIME
 
@@ -31,14 +31,29 @@ def _years(df: pd.DataFrame, variable: str, what: str) -> list[int]:
     return have
 
 
-def _span(df: pd.DataFrame, variable: str, first, last, what: str) -> tuple[int, int, list[int]]:
-    """The first and last year to use (checked) and the years with data between them."""
+def _span(df: pd.DataFrame, variable: str, first, last, what: str) -> tuple:
+    """The first and last period to use (checked) and the periods with data between them (on monthly
+    data a year as ``first`` starts at its first month with data, as ``last`` ends at its last)."""
     have = _years(df, variable, what)
-    first = have[0] if first is None else _inputs.pick_year(df, variable, first)
-    last = have[-1] if last is None else _inputs.pick_year(df, variable, last)
-    if last < first:
+    monthly = _inputs.monthly(df)
+    span = _time.window(have, first, last, monthly=monthly)
+    if first is not None and last is not None and _time.parse(last) < _time.parse(first):
         raise ValueError(f"last ({last}) must not be before first ({first})")
-    return first, last, [y for y in have if first <= y <= last]
+    return span[0], span[-1], span
+
+
+def _pair(df: pd.DataFrame, variable: str, first, last, what: str) -> tuple:
+    """The two periods to compare: those given, else the first and last (on monthly data the same
+    calendar month, the last month with data and that month in the earliest year with it)."""
+    have = _years(df, variable, what)
+    if len(have) < 2:
+        raise ValueError(f"{what} compares two periods; {variable!r} has data for {_inputs.label(df, have[0])} only")
+    a, b, notes = _time.pair(have, first, last, monthly=_inputs.monthly(df))
+    if b < a:
+        raise ValueError(f"last ({_inputs.label(df, b)}) must not be before first ({_inputs.label(df, a)})")
+    for note in notes:
+        _inputs.add_note(df, note)
+    return a, b
 
 
 def _positive(df: pd.DataFrame, variable: str, what: str) -> None:
@@ -48,8 +63,11 @@ def _positive(df: pd.DataFrame, variable: str, what: str) -> None:
         from .metadata import years_text
         raise ValueError(
             f"{what} takes the logarithm of the variable, so it needs a strictly positive variable in levels: "
-            f"{variable!r} has {len(bad)} value(s) of zero or less (in {years_text(bad[TIME])}). "
-            f"If {variable!r} is already a logarithm, pass its exponential instead.")
+            f"{variable!r} has {len(bad)} value(s) of zero or less (in "
+            f"{_time.span_text(bad[TIME].unique(), True) if _inputs.monthly(df) else years_text(bad[TIME])}). "
+            f"If {variable!r} is already a logarithm, pass its exponential instead; if its zeros are real "
+            f"values (a unit without light, say), set them to missing first "
+            f"(df[{variable!r}].where(df[{variable!r}] > 0)) and say how many units remain.")
 
 
 def _logged(df: pd.DataFrame, variable: str, what: str) -> list[str]:
@@ -83,28 +101,31 @@ def _long_enough(need: int, ref: str | None) -> str:
     return f" Datasets with at least {need} years: {', '.join(listed[:8])}{more}."
 
 
-def _too_short(what: str, why: str, need: int, variable: str, have: list[int], instead: str,
-               ref: str | None) -> ValueError:
+def _too_short(what: str, why: str, need: int, variable: str, have: list, instead: str,
+               ref: str | None, monthly: bool = False) -> ValueError:
     """The error for a panel with too few years for a method: what it needs, what the data have, where to go."""
-    from .metadata import years_text
+    unit = "periods" if monthly else "years"
     return ValueError(
-        f"{what} {why}, so it needs at least {need} years; {variable!r} has {len(have)} ({years_text(have)})."
-        f"{_long_enough(need, ref)} {instead}")
+        f"{what} {why}, so it needs at least {need} {unit}; {variable!r} has {len(have)} "
+        f"({_time.span_text(have, monthly)}).{_long_enough(need, ref)} {instead}")
 
 
-def _balanced(df: pd.DataFrame, variable: str, years: list[int], what: str) -> tuple[pd.DataFrame, list[str]]:
+def _balanced(df: pd.DataFrame, variable: str, years: list, what: str) -> tuple[pd.DataFrame, list[str]]:
     """The units observed in every one of ``years``, and a note on the units left out."""
     rows = df[df[TIME].isin(years) & df[variable].notna()]
-    seen = rows.groupby(ENTITY)[TIME].nunique()
-    complete = set(seen.index[seen.to_numpy() == len(years)])
+    have = rows.groupby(ENTITY)[TIME].nunique()
+    complete = set(have.index[have.to_numpy() == len(years)])
+    seen = df[ENTITY].unique()         # every unit of the table, those without any value in the window too
+    a, b = _inputs.label(df, years[0]), _inputs.label(df, years[-1])
+    every = "month" if _inputs.monthly(df) else "year"
     if len(complete) < 2:
-        raise ValueError(f"{what} needs at least 2 units with data for {variable!r} in every year from "
-                         f"{years[0]} to {years[-1]}; {len(complete)} of {len(seen)} have them. "
+        raise ValueError(f"{what} needs at least 2 units with data for {variable!r} in every {every} from "
+                         f"{a} to {b}; {len(complete)} of {len(seen)} have them. "
                          "Try a shorter window with first= and last=.")
     notes = []
     if len(complete) < len(seen):
         notes.append(f"{len(seen) - len(complete)} of {len(seen)} units were left out: no data for {variable!r} "
-                     f"in every year from {years[0]} to {years[-1]}")
+                     f"in every {every} from {a} to {b}")
     return _keep(df, df[TIME].isin(years) & df[ENTITY].isin(complete)), notes
 
 
@@ -143,7 +164,9 @@ def beta_convergence(data, variable: str, controls=None, *, first=None, last=Non
         Only baseline values must be present. Compare specifications on the same
         units if missing controls or boundaries reduce the sample.
     first, last
-        The two years (default: the first and the last year with data)
+        The two periods (default: the first and the last year with data; on monthly data,
+        the same calendar month: the last month with data and that month in the earliest
+        year with it). Years, or months on monthly data (``"2024-12"``)
     model
         ``None`` selects OLS unless ``spatial=True``. Or specify ``"ols"`` or a spatial
         model estimated on the boundaries' weights: ``"sar"``
@@ -244,24 +267,24 @@ def beta_convergence(data, variable: str, controls=None, *, first=None, last=Non
     if text:
         raise TypeError(f"Column(s) {text} must be numeric")
 
-    first, last, _ = _span(df, variable, first, last, what)
+    first, last = _pair(df, variable, first, last, what)
     if first == last:
-        every = _inputs.years(df, variable)
-        raise ValueError(f"{what} compares two years; " + (f"first and last are both {first}" if len(every) > 1
-                                                          else f"{variable!r} has data for {every[0]} only"))
+        raise ValueError(f"{what} compares two periods; first and last are both {_inputs.label(df, first)}")
+    _inputs.check_breaks(df, [variable, *controls], [first, last], what=what, ref=ref)
+    fa, la = _inputs.label(df, first), _inputs.label(df, last)
     start = df[df[TIME] == first].dropna(subset=[variable, *controls, *fixed])
     if controls:
         start = start.loc[np.isfinite(start[controls].to_numpy(dtype=float)).all(axis=1)]
     end = df[(df[TIME] == last) & df[variable].notna()]
     ids = set(start[ENTITY]) & set(end[ENTITY])
-    seen = df.loc[df[TIME].isin([first, last]) & df[variable].notna(), ENTITY].nunique()
-    extra = f", and for {[*controls, *fixed]} in {first}" if controls or fixed else ""
+    seen = df[ENTITY].nunique()        # every unit of the table, those without any value too
+    extra = f", and for {[*controls, *fixed]} in {fa}" if controls or fixed else ""
     if not ids:
-        raise ValueError(f"No unit has data for {variable!r} in both {first} and {last}{extra}")
-    notes = [f"growth between {first} and {last}"]
+        raise ValueError(f"No unit has data for {variable!r} in both {fa} and {la}{extra}")
+    notes = [f"growth between {fa} and {la}"]
     if len(ids) < seen:
         notes.append(f"{seen - len(ids)} of {seen} units were left out: no data for {variable!r} in both "
-                     f"{first} and {last}{extra}")
+                     f"{fa} and {la}{extra}")
     df = _keep(df, df[TIME].isin([first, last]) & df[ENTITY].isin(ids))
     _positive(df, variable, what)
     notes += _logged(df, variable, what)
@@ -295,8 +318,9 @@ def sigma_convergence(data, variable: str, *, first=None, last=None, vcov: str =
     variable
         A numeric, strictly positive column in levels (its logarithm is taken here)
     first, last
-        The first and last year to use (default: every year with data). At
-        least two years are required; a trend needs three positive, finite dispersions
+        The first and last year (or month, ``"2024-12"``) to use (default: every period
+        with data). At least two are required; a trend needs three positive, finite
+        dispersions. On monthly data the trend is per year
     vcov
         Standard errors of the trend: ``"hetero"`` (robust, HC1) or ``"iid"``
     title
@@ -322,7 +346,8 @@ def sigma_convergence(data, variable: str, *, first=None, last=None, vcov: str =
     first, last, years = _span(df, variable, first, last, what)
     if len(years) < 2:
         raise _too_short(what, "compares dispersion over time", 2, variable, years,
-                         "Use at least two different years with data.", ref)
+                         "Use at least two different years with data.", ref, _inputs.monthly(df))
+    _inputs.check_breaks(df, variable, years, how="span", what=what, ref=ref)
     df, notes = _balanced(df, variable, years, what)
     _positive(df, variable, what)
     notes += _logged(df, variable, what)
@@ -332,7 +357,7 @@ def sigma_convergence(data, variable: str, *, first=None, last=None, vcov: str =
 
 
 def convergence_clubs(data, variable: str, *, first=None, last=None, log: bool = False, hp_filter: bool = True,
-                      hp_lambda: float = 400.0, trim: float = 0.3, tcrit: float = -1.65, cr: float = 0.0,
+                      hp_lambda: float | None = None, trim: float = 0.3, tcrit: float = -1.65, cr: float = 0.0,
                       increment: float = 0.05, max_cr: float = 3.0, fraction: float = 0.0, adjust: bool = False,
                       merge: str = "ps", draw_map: bool = True, tiles: str | None = "carto-positron",
                       title: str | None = None,
@@ -349,14 +374,17 @@ def convergence_clubs(data, variable: str, *, first=None, last=None, log: bool =
     variable
         The numeric column to analyse, used as given: pass a logarithm, or set ``log``
     first, last
-        The first and last year to use (default: every year with data). The
-        years in between must all be there: at least 6 of them at the default ``trim``
+        The first and last year (or month) to use (default: every period with data). The
+        periods in between must all be there: at least 6 of them at the default ``trim``
     log
         Take the logarithm of ``variable`` first (it must then be strictly positive)
     hp_filter
         Analyse each unit's Hodrick-Prescott trend instead of its raw path
     hp_lambda
-        The filter's smoothing (400 for yearly data)
+        The filter's smoothing. Default: 400 for yearly data, as Phillips and Sul use, and
+        129 600 for monthly data, the usual monthly value (Ravn and Uhlig's rule applied to
+        their yearly 6.25). The monthly counterpart of 400 under the same rule,
+        400 × 12⁴ ≈ 8.3 million, smooths much more; pass it to match a yearly analysis
     trim
         The share of the first years that the log t regression leaves out
     tcrit
@@ -410,7 +438,10 @@ def convergence_clubs(data, variable: str, *, first=None, last=None, log: bool =
         why = f"follows the units' paths over time (its log t regression leaves out the first {trim:.0%} of the years)"
         instead = ("A smaller trim needs fewer years. " if len(years) >= 4 and need > 4 else "") + (
             "With two years, use beta_convergence (catching up) or inequality (dispersion).")
-        raise _too_short(what, why, need, variable, years, instead, ref)
+        raise _too_short(what, why, need, variable, years, instead, ref, _inputs.monthly(df))
+    _inputs.check_breaks(df, variable, years, how="span", what=what, ref=ref)
+    if hp_lambda is None:
+        hp_lambda = 129_600.0 if _inputs.monthly(df) else 400.0
     df, notes = _balanced(df, variable, years, what)
     if log:
         from ._engine._labels import resolve_label, set_labels

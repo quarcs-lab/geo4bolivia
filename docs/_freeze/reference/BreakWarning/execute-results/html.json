@@ -1,0 +1,12 @@
+{
+  "hash": "116573eb0582c7ee4bee37e37914c4cf",
+  "result": {
+    "engine": "jupyter",
+    "markdown": "---\ntitle: BreakWarning\n---\n\n\n\n```python\nBreakWarning()\n```\n\nA comparison crosses a break in the series (``geo.breaks``): a change of source, of input,\nor a partial period. The numbers are computed; the warning says what they mix.\n\nA dataset records its breaks in its metadata (``geo:breaks``). A break the dataset adjusts\nfor gives a note in ``.interpret()`` instead of a warning. Only columns that come from a\ndataset are checked (``load`` and ``combine`` record where each column comes from), so a\ncolumn you compute yourself is not. ``warnings.simplefilter(\"error\", geo.BreakWarning)``\nturns the warnings into errors.\n\n## Example {.doc-section .doc-section-example}\n\n```python\n!pip install -q geo4bolivia\nimport warnings\nimport geo4bolivia as geo\n\ndf = geo.load(\"ntl_viirs\", variables=\"ln_ntl_mean\")\nwith warnings.catch_warnings(record=True) as caught:\n    warnings.simplefilter(\"always\", geo.BreakWarning)\n    geo.change(df, \"ln_ntl_mean\", first=2005, last=2024)    # across the 2011|2012 seam\nprint(caught[0].message)\n\nwith warnings.catch_warnings():\n    warnings.simplefilter(\"error\", geo.BreakWarning)        # stop at any break instead\n    try:\n        geo.change(df, \"ln_ntl_mean\", first=2005, last=2024)\n    except geo.BreakWarning as w:\n        print(\"stopped:\", type(w).__name__)\n```\n\n\n::: {#2632f4cc .cell execution_count=1}\n\n::: {.cell-output .cell-output-stdout}\n```\nchange(): 2005 to 2024 crosses a seam between 2011 and 2012 in ln_ntl_mean: Satellite seam between era 1 (reconstructed from DMSP, 1992–2011) and era 2 (VIIRS, 2012–2024) (a change across it mixes growth with the change of satellite, so compare periods within one era, or use ntl_viirs_rh). Compare periods on the same side of it (geo.breaks() lists them).\nstopped: BreakWarning\n```\n:::\n:::\n\n\n",
+    "supporting": [
+      "BreakWarning_files"
+    ],
+    "filters": [],
+    "includes": {}
+  }
+}

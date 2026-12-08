@@ -145,8 +145,9 @@ def moran(data, variable: str, year=None, *, w=None, permutations: int = 999, se
     everything = isinstance(year, str) and year.lower() == "all"
     if everything:
         df, geo, w = _inputs.spatial(data, variable, gdf=gdf, scale=map, w=w, year="all", ref=ref)
+        _inputs.check_breaks(df, variable, _inputs.years(df, variable), how="span", what="moran", ref=ref)
         return _inputs.finish(dependence.explore_moran_over_time(df, variable, gdf=geo, w=w, permutations=permutations,
-                                                                 seed=seed, title=title))
+                                                                 seed=seed, title=title), df)
     df, geo, w = _inputs.spatial(data, variable, gdf=gdf, scale=map, w=w, year=year, ref=ref)
     return _inputs.finish(dependence.explore_moran_plot(df, variable, gdf=geo, w=w, period=_inputs.one_year(df),
                                                         permutations=permutations, seed=seed, title=title), df)

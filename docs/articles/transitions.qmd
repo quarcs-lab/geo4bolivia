@@ -21,7 +21,7 @@ A mean, a Gini index or a convergence slope describe a distribution as a whole. 
 | How likely is a unit to move from one class of the distribution to another in a year? | `geo.transitions` | 2, better many |
 | Do those chances depend on the unit's neighbours? | `geo.spatial_transitions` | 2, better many |
 
-The first two compare two years, and run here on the two periods of the Sustainable Development Index. The last two follow units year by year, and run on nine years of night-time lights. They use the giddy library, which the `[dynamics]` extra installs.
+The first two compare two years, and run here on the two periods of the Sustainable Development Index. The last two follow units year by year, and run on eight years of night-time lights. They use the giddy library, which the `[dynamics]` extra installs.
 
 ```{python}
 #| eval: false
@@ -125,22 +125,22 @@ Read the changes with care:
 
 With many years, the same counting can be done for every pair of consecutive years and turned into probabilities. `geo.transitions()` assigns each unit to one of `k` classes in every year and builds the **transition matrix**: for a unit in a given class this year, the probability of being in each class next year.
 
-The data are night-time lights per capita (`ntl`, the variable `ln_NTLpc`), yearly from 2012 to 2020.
+The data are night-time lights from NTL4Bolivia, the Subnational Nighttime Lights Atlas of Bolivia ([Mendez, 2026](https://doi.org/10.5281/zenodo.24919719)): `ntl_mean` in the dataset `ntl_viirs`, the mean light over a municipality's land, yearly from 1992 to 2024. The series has breaks, which `geo.breaks("ntl_viirs")` lists: the satellites change between 2011 and 2012, and in January 2017 the source's input changed, a step that lifts dim municipalities most. A move across a break can be a change of the measurement rather than of the municipality, so `first=` and `last=` keep the years from 2017 to 2024, which cross none. Over a window that crosses a break the function warns (a `geo.BreakWarning`), and its reading says so.
 
 ```{python}
-tr = geo.transitions("ntl", "ln_NTLpc", k=5)
+tr = geo.transitions("ntl_viirs", "ntl_mean", k=5, first=2017, last=2024)
 tr
 ```
 
 ```{python}
-print(tr.notes)
+print(tr.n_transitions, "moves of", tr.df["geo_id"].nunique(), "municipalities")
 tr.p.round(3)
 ```
 
-The classes are quintiles formed in each year, so they are positions in that year's distribution: Q1 is the fifth of municipalities with the least light per capita. (The variable is a logarithm; quintiles do not change when a variable is logged, so that makes no difference here.) The matrix pools 2,576 yearly moves of the 322 municipalities observed in all nine years.
+The classes are quintiles formed in each year, so they are positions in that year's distribution: Q1 is the fifth of municipalities with the least light. The variable is in levels. Quintiles do not change when a variable is logged, and the levels keep the few municipalities whose mean light is 0 in some year, where the logarithm `ln_ntl_mean` is missing. The matrix pools 2,401 yearly moves: all 343 municipalities over the seven steps from 2017 to 2024.
 
-- **Positions are persistent from one year to the next.** A municipality stays in its class with a probability of 0.83 on average. The ends are the most persistent: 0.90 for Q1 and for Q5; in the middle classes it is 0.76 to 0.82.
-- **Moves are short.** Almost all the probability off the diagonal is in the classes next to it. From Q1, the chance of reaching Q3 in one year is 0.002, and no unit went further.
+- **Positions are persistent from one year to the next.** A municipality stays in its class with a probability of 0.90 on average. The top is the most persistent: 0.97 for Q5, then 0.93 for Q4 and 0.92 for Q1; Q2 is the most mobile, at 0.82.
+- **Moves are short.** Almost all the probability off the diagonal is in the classes next to it. From Q1, the chance of reaching Q3 in one year is 0.006, and no unit went further.
 
 The table of the result adds three kinds of summary:
 
@@ -148,29 +148,31 @@ The table of the result adds three kinds of summary:
 tr.gt
 ```
 
-- **Mobility indices** condense the matrix in one number. Shorrocks' index is 0 when no unit ever moves and 1 when next year's class does not depend on this year's: 0.21 here.
-- **Expected stay** (sojourn time) is the number of consecutive years a unit is expected to remain in a class, 1 / (1 − the probability of staying): about 10 years in Q1 and in Q5, and 4 in Q2.
+- **Mobility indices** condense the matrix in one number. Shorrocks' index is 0 when no unit ever moves and 1 when next year's class does not depend on this year's: 0.12 here.
+- **Expected stay** (sojourn time) is the number of consecutive years a unit is expected to remain in a class, 1 / (1 − the probability of staying): about 37 years in Q5, 12 in Q1 and 5.5 in Q2. Three of the five are longer than the eight years observed: they restate the probabilities of staying, and are not observed stays.
 - **The steady state** is the distribution the units would settle into if the same matrix applied year after year, for ever.
 
 Here the steady state is 20% in each class, and it could be nothing else: quintiles formed year by year hold 20% of the units every year by construction. To ask where the distribution is heading, the classes have to be fixed levels. `per_year=False` forms them over all the years together, and `relative=True` first divides each value by the mean of its year, so that a class is a position relative to the average municipality:
 
 ```{python}
-fixed = geo.transitions("ntl", "ln_NTLpc", k=5, per_year=False, relative=True)
+fixed = geo.transitions("ntl_viirs", "ntl_mean", k=5, per_year=False,
+                        relative=True, first=2017, last=2024)
 fixed.steady_state.round(2)
 ```
 
-With fixed classes the long-run distribution has fewer units at both ends (17% in the lowest class and 11% in the highest, against 20% of the observations in each) and more in the middle. This is the same movement that [σ-convergence](convergence.qmd) measures on these data as a falling dispersion, seen through the transition matrix.
+With fixed classes the long-run distribution leans to the top: 42% of the units in the highest class and 4% in the lowest, against 20% of the observations in each. The mean of each year, which a few bright cities dominate, grew more slowly than the light of most municipalities, so most of them moved up relative to it. It is the catching up that [σ-convergence](convergence.qmd) measures on these data as a falling dispersion, seen through the transition matrix.
 
-The steady state is an extrapolation. It assumes that the probabilities are the same every year (eight yearly steps are little to check that), that a unit's chances depend only on its present class and not on how it got there, and that the same matrix will hold in the future. Read it as "the direction in which these eight years of moves point", not as a forecast.
+The steady state is an extrapolation. It assumes that the probabilities are the same every year (seven yearly steps are little to check that), that a unit's chances depend only on its present class and not on how it got there, and that the same matrix will hold in the future. Read it as "the direction in which these seven years of moves point", not as a forecast.
 
 ## Spatial Markov: do the neighbours matter?
 
 The transition matrix treats all units in a class alike. Rey's **spatial Markov** chain asks whether a unit's chances depend on where its neighbours stand. `geo.spatial_transitions()` classifies each unit's neighbourhood (the average of its neighbours, the *spatial lag*) as well as the unit, and estimates one transition matrix for each class of neighbourhood. If space does not matter, the matrices are equal apart from chance, and two tests check that.
 
-By default the classes are fixed levels relative to each year's mean. Three classes instead of five keep enough moves in every row of every matrix:
+By default the classes are fixed levels relative to each year's mean (`relative=True`), which needs a positive mean in every year: another reason to use the light in levels. The mean of its logarithm is negative here, so on `ln_ntl_mean` pass `relative=False`. Three classes instead of five keep enough moves in every row of every matrix:
 
 ```{python}
-st = geo.spatial_transitions("ntl", "ln_NTLpc", k=3)
+st = geo.spatial_transitions("ntl_viirs", "ntl_mean", k=3,
+                             first=2017, last=2024)
 st
 ```
 
@@ -185,16 +187,16 @@ pd.concat({f"neighbours in Q{i + 1}": p.round(3)
            for i, p in enumerate(st.p_conditional)})
 ```
 
-- **A municipality in the lowest class is more likely to leave it when its neighbours are higher.** The probability of moving from Q1 to Q2 in a year is 0.07 with neighbours in the lowest class, 0.10 with neighbours in the middle class and 0.16 with neighbours in the highest.
-- **A municipality in the highest class is more likely to keep it when its neighbours are high too.** The probability of falling from Q3 to Q2 is 0.11, 0.07 and 0.05 across the same three neighbourhoods.
-- **The tests reject equal matrices**: the likelihood ratio test gives p = 0.009 and the chi-square test p = 0.007, with 10 degrees of freedom.
+- **A municipality in the lowest class is more likely to leave it when its neighbours are higher.** The probability of moving from Q1 to Q2 in a year is 0.06 with neighbours in the lowest class, 0.13 with neighbours in the middle class and 0.15 with neighbours in the highest.
+- **A municipality in the highest class is more likely to keep it when its neighbours are high too.** The probability of falling from Q3 to Q2 is 0.06, 0.03 and 0.02 across the same three neighbourhoods.
+- **The tests reject equal matrices**: the likelihood ratio test gives p = 0.001 and the chi-square test p < 0.001, with 10 degrees of freedom.
 
-The average probability of staying is about the same in low and in high neighbourhoods, which is what the reading above reports; the difference is in the *direction* of the moves. Low neighbours go with staying low, high neighbours with staying high or moving up.
+The average probability of staying is a little lower in high neighbourhoods (0.91) than in low ones (0.93), as the reading above reports, because more units leave the lowest class there; the main difference is in the *direction* of the moves. Low neighbours go with staying low, high neighbours with staying high or moving up.
 
 What this does not show:
 
 - **Not a spillover.** Neighbouring municipalities can share roads, climate, markets and administrative history. Any of these makes neighbours move together without one affecting the other.
-- **Thin cells.** The moves are split over classes of units and classes of neighbourhood, and some combinations are rare: municipalities in the lowest class with neighbours in the highest account for 61 of the 2,576 moves. With `k=5` the same row rests on 8. Check the counts before reading a probability:
+- **Thin cells.** The moves are split over classes of units and classes of neighbourhood, and some combinations are rare: municipalities in the lowest class with neighbours in the highest account for 85 of the 2,401 moves. With `k=5` the same row rests on 10. Check the counts before reading a probability:
 
 ```{python}
 moves = st.df.sort_values(["geo_id", "year"])
@@ -202,7 +204,7 @@ moves["next_state"] = moves.groupby("geo_id")["state"].shift(-1)
 pd.crosstab([moves["neighbor_state"], moves["state"]], moves["next_state"])
 ```
 
-- **The units left out.** Only municipalities with lights in every year enter (322 of the 339 of `map339`, the 2015 map on which `ntl` is published), and a unit's neighbours are those among the 322.
+- **The units.** Only municipalities with a value in every year enter, and a unit's neighbours are those among them. Here all 343 enter, because the mean light has a value for every municipality and year: one with no light has a mean of 0. Its logarithm is missing there, and on `ln_ntl_mean` 335 would enter.
 
 ## A transition matrix from two periods
 
@@ -229,8 +231,9 @@ With two periods, stay with the description: `rank_mobility` for who moved and b
 
 - **`geo.rank_mobility`**: between ~2012 and ~2024 the ranking of the Sustainable Development Index was broadly kept (Spearman 0.84, Kendall 0.67), a municipality moved 40 positions on average, and 56% stayed in their quintile.
 - **`geo.lisa_transitions`**: 80% of the municipalities kept their LISA type; hot spots went from 46 to 60 and cold spots from 44 to 45, and most changes are to or from "Not significant".
-- **`geo.transitions`**: from one year to the next, a municipality stays in its quintile of night-time lights per capita with a probability of 0.83, and moves are almost always to the next class.
-- **`geo.spatial_transitions`**: those chances differ with the neighbours' class (p = 0.01): low neighbours go with staying low, high neighbours with moving up.
+- **`geo.transitions`**: between 2017 and 2024, from one year to the next, a municipality stays in its quintile of night-time light with a probability of 0.90, and moves are almost always to the next class.
+- **`geo.spatial_transitions`**: those chances differ with the neighbours' class (p = 0.001): low neighbours go with staying low, high neighbours with moving up.
+- A long series can have breaks (`geo.breaks`): follow units on one side of them, with `first=` and `last=`.
 - Classes formed year by year describe positions; a steady state needs fixed classes, and is an extrapolation in any case.
 - A transition matrix from two periods describes one step. It does not support long-run statements.
 
@@ -243,6 +246,10 @@ With two periods, stay with the description: `rank_mobility` for who moved and b
 - **[Case study: the Sustainable Development Index](case-study-sdg.qmd)**: mobility as one step of a complete analysis.
 
 ## References
+
+### Data
+
+- Mendez, C. (2026). [NTL4Bolivia: The Subnational Nighttime Lights Atlas of Bolivia](https://doi.org/10.5281/zenodo.24919719) [Data set, version 2.2]. The source of the night-time lights in this article (`ntl_viirs`): yearly and monthly series for Bolivia's 343 municipalities, 1992–2024.
 
 ### Foundations
 

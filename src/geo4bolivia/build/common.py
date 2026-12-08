@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import re
 from pathlib import Path
@@ -13,6 +14,8 @@ from .. import metadata, project, store
 from ..project import PACKAGE
 
 TYPES = {"string": "string", "integer": "int64", "number": "float64"}
+#: GDAL's limit on the fields of a GeoPackage layer: wider tables need ``geo:wide`` (fewer variables)
+GPKG_MAX_FIELDS = 1998
 COLAB_EMPTY = "https://colab.research.google.com/notebooks/empty.ipynb"
 COLAB_BADGE = f"[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)]({COLAB_EMPTY})"
 
@@ -49,13 +52,18 @@ def publish(dataset: str, scale: str, df: pd.DataFrame) -> pd.DataFrame:
     missing = [n for n in names if n not in df.columns]
     if missing:
         raise ValueError(f"{dataset}[{scale}]: builder output lacks {missing}")
-    df = df[names].sort_values(["geo_id", "year"]).reset_index(drop=True)
+    df = df[names].sort_values(metadata.primary_key(res)).reset_index(drop=True)
+    df.attrs = {}                  # pandas stores attrs in the Parquet metadata: keep the bytes the data's alone
     for f in res["schema"]["fields"]:
         df[f["name"]] = df[f["name"]].astype(TYPES[f["type"]])
     root = store.repo_root()
     for rel in (res["geo:path"], res["geo:parquet"]):
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
-    df.to_csv(root / res["geo:path"], index=False)
+    if res["geo:path"].endswith(".gz"):      # geo:compress: gzipped, without a file time, so the bytes repeat
+        text = df.to_csv(index=False).encode("utf-8")
+        (root / res["geo:path"]).write_bytes(gzip.compress(text, compresslevel=9, mtime=0))
+    else:
+        df.to_csv(root / res["geo:path"], index=False)
     df.to_parquet(root / res["geo:parquet"], index=False)
     print(f"  wrote {res['geo:path']} and {res['geo:parquet']}  ({len(df):,} rows)")
     _record_coverage(dataset, scale, df)
@@ -63,16 +71,26 @@ def publish(dataset: str, scale: str, df: pd.DataFrame) -> pd.DataFrame:
 
 
 def _record_coverage(dataset: str, scale: str, df: pd.DataFrame) -> None:
-    """Write the resource's ``geo:period``, ``geo:years`` and ``geo:units`` from the data."""
+    """Write the resource's ``geo:period``, ``geo:years`` and ``geo:units`` from the data (and, for
+    monthly data, ``geo:frequency``, ``geo:months`` and ``geo:months_missing``)."""
     path = metadata.package_path(dataset)
     pkg = read_json(path)
     years = sorted(int(y) for y in df["year"].unique())
     found = {"geo:period": [years[0], years[-1]], "geo:years": years, "geo:units": int(df["geo_id"].nunique())}
+    if "month" in df.columns:
+        codes = sorted({int(y) * 12 + int(m) - 1 for y, m in df[["year", "month"]].drop_duplicates().to_numpy()})
+        text = lambda k: f"{k // 12}-{k % 12 + 1:02d}"
+        found["geo:frequency"] = "monthly"
+        found["geo:months"] = [text(codes[0]), text(codes[-1])]
+        gaps = [text(k) for k in range(codes[0], codes[-1] + 1) if k not in set(codes)]
+        if gaps:
+            found["geo:months_missing"] = gaps
+    managed = {"geo:period", "geo:years", "geo:units", "geo:frequency", "geo:months", "geo:months_missing"}
     for i, res in enumerate(pkg["resources"]):
         if res["geo:scale"] == scale:
             ordered = {}
-            for key, value in res.items():          # keep the three together, after geo:scale
-                if key in found:
+            for key, value in res.items():          # keep them together, after geo:scale
+                if key in managed:
                     continue
                 ordered[key] = value
                 if key == "geo:scale":
@@ -124,6 +142,9 @@ def publish_wide(dataset: str) -> None:
         sid = res["geo:scale"]
         paths = wide_paths(dataset, sid)
         table = io.wide_table(dataset, sid)
+        if table.shape[1] > GPKG_MAX_FIELDS:
+            raise ValueError(f"{dataset}[{sid}]: the wide table has {table.shape[1]} columns, more than a GeoPackage "
+                             f"layer holds ({GPKG_MAX_FIELDS}); list fewer variables in geo:wide")
         gpkg, geojson = root / paths["geo:gpkg"], root / paths["geo:geojson"]
         gpkg.parent.mkdir(parents=True, exist_ok=True)
         for old in (gpkg, geojson):
@@ -157,9 +178,10 @@ def publish_wide(dataset: str) -> None:
 
 def publish_stata(dataset: str) -> None:
     """Write the dataset's Stata file (``stata.write``): the long panel in format 118 with the unit's
-    names, a value-labelled panel ID (``xtset unit_id year``), labels and notes. Records its path in
-    the resource (``geo:dta``, right after the wide files). Its timestamp is the dataset's
-    ``geo:updated``, so rebuilding unchanged data writes the same bytes."""
+    names, a value-labelled panel ID (``xtset unit_id year``, or ``ym`` for monthly data), labels and
+    notes; zipped for a resource with ``geo:compress``. Records its path in the resource (``geo:dta``,
+    right after the wide files). Its timestamp is the dataset's ``geo:updated``, so rebuilding
+    unchanged data writes the same bytes."""
     from .. import stata
     root = store.repo_root()
     path = metadata.package_path(dataset)
@@ -188,6 +210,13 @@ years_text = metadata.years_text
 
 
 def coverage(df: pd.DataFrame, column: str) -> str:
+    if "month" in df.columns:
+        rows = df.loc[df[column].notna(), ["year", "month"]]
+        if rows.empty:
+            return "—"
+        start = rows.sort_values(["year", "month"]).iloc[0]
+        end = rows.sort_values(["year", "month"]).iloc[-1]
+        return f"{int(start['year'])}-{int(start['month']):02d} to {int(end['year'])}-{int(end['month']):02d}"
     return years_text(df.loc[df[column].notna(), "year"])
 
 
@@ -201,21 +230,29 @@ def write_docs(dataset: str) -> None:
     units = pd.read_parquet(root / "geo/units.parquet")
     folder = f"data/{dataset}/"
     rel = lambda path: path[len(folder):] if path.startswith(folder) else f"../../{path}"
+    files = [Path(res[k]).name for res in pkg["resources"]
+             for k in ("geo:path", "geo:parquet", "geo:gpkg", "geo:geojson", "geo:dta") if res.get(k)]
+    w = max([23] + [len(name) + 3 for name in files])     # the descriptions' column, past the longest file name
     tree = ["```text", f"data/{dataset}/",
-            "├── README.md          this page, generated from datapackage.json",
-            "├── datapackage.json   the metadata (Frictionless): variables, units, sources, licenses"]
+            "├── README.md".ljust(w) + "this page, generated from datapackage.json",
+            "├── datapackage.json".ljust(w) + "the metadata (Frictionless): variables, units, sources, licenses"]
     for i, res in enumerate(pkg["resources"]):
         last = i == len(pkg["resources"]) - 1
         branch, stem = ("└── ", "    ") if last else ("├── ", "│   ")
-        tree += [f"{branch}{res['geo:scale']}/".ljust(23) + f"the {res['geo:scale']} data",
-                 f"{stem}├── {Path(res['geo:path']).name}".ljust(len(stem) + 4 + 23) + "the panel: one row per unit and year",
-                 f"{stem}├── {Path(res['geo:parquet']).name}".ljust(len(stem) + 4 + 23) + "the same, typed and compressed",
-                 f"{stem}├── {Path(res['geo:gpkg']).name}".ljust(len(stem) + 4 + 23)
-                 + "wide: one row per unit, a column per variable and year, boundaries",
-                 f"{stem}├── {Path(res['geo:geojson']).name}".ljust(len(stem) + 4 + 23)
+        monthly = metadata.frequency(res) == "monthly"
+        per = "unit and month" if monthly else "unit and year"
+        period = "month" if monthly else "year"
+        zipped = res["geo:path"].endswith(".gz")
+        tree += [f"{branch}{res['geo:scale']}/".ljust(w) + f"the {res['geo:scale']} data",
+                 f"{stem}├── {Path(res['geo:path']).name}".ljust(len(stem) + 4 + w) + f"the panel: one row per {per}"
+                 + (" (gzipped)" if zipped else ""),
+                 f"{stem}├── {Path(res['geo:parquet']).name}".ljust(len(stem) + 4 + w) + "the same, typed and compressed",
+                 f"{stem}├── {Path(res['geo:gpkg']).name}".ljust(len(stem) + 4 + w)
+                 + f"wide: one row per unit, a column per variable and {period}, boundaries",
+                 f"{stem}├── {Path(res['geo:geojson']).name}".ljust(len(stem) + 4 + w)
                  + "the same, on lighter boundaries, for web maps",
-                 f"{stem}└── {Path(res['geo:dta']).name}".ljust(len(stem) + 4 + 23)
-                 + "the panel for Stata: names, labels, notes, xtset"]
+                 f"{stem}└── {Path(res['geo:dta']).name}".ljust(len(stem) + 4 + w)
+                 + "the panel for Stata: names, labels, notes, xtset" + (" (zipped)" if zipped else "")]
     tree.append("```")
     lines = [f"# {pkg['title']}", "",
              f"> Generated by `{PACKAGE} build` from [`datapackage.json`](datapackage.json). Edit that file, not this one.",
@@ -228,13 +265,21 @@ def write_docs(dataset: str) -> None:
         sid = res["geo:scale"]
         n_units = (units["scale"] == sid).sum()
         first, last = res["geo:period"]
+        monthly = metadata.frequency(res) == "monthly"
+        zipped = res["geo:path"].endswith(".gz")
+        if monthly:
+            span = f"- **Period:** {metadata.periods_text(res)}, monthly ({len(df):,} rows: one per unit and month)"
+        else:
+            span = (f"- **Period:** {first}–{last}, "
+                    + ("annual" if years_text(df["year"]) == f"{first}–{last}" else f"years {years_text(df['year'])}")
+                    + f" ({len(df):,} rows: one per unit and year)")
         lines += ["", f"## Scale: {sid}", "",
                   f"- **Units:** {df['geo_id'].nunique()} of {n_units} {sid} units",
-                  f"- **Period:** {first}–{last}, "
-                  + ("annual" if years_text(df["year"]) == f"{first}–{last}" else f"years {years_text(df['year'])}")
-                  + f" ({len(df):,} rows: one per unit and year)",
+                  span,
                   f"- **Source geometry:** {res.get('geo:source_geometry', '—')}",
                   "", "| File | Format | Download |", "| --- | --- | --- |",
+                  f"| [`{rel(res['geo:path'])}`]({rel(res['geo:path'])}) | CSV{', gzipped' if zipped else ''} | "
+                  f"[raw]({store.raw_url(res['geo:path'])}) |" if zipped else
                   f"| [`{rel(res['geo:path'])}`]({rel(res['geo:path'])}) | CSV | [raw]({store.raw_url(res['geo:path'])}) |",
                   f"| [`{rel(res['geo:parquet'])}`]({rel(res['geo:parquet'])}) | Parquet | "
                   f"[raw]({store.raw_url(res['geo:parquet'])}) |",
@@ -242,19 +287,18 @@ def write_docs(dataset: str) -> None:
                   f"[raw]({store.raw_url(res['geo:gpkg'])}) |",
                   f"| [`{rel(res['geo:geojson'])}`]({rel(res['geo:geojson'])}) | GeoJSON, wide | "
                   f"[raw]({store.raw_url(res['geo:geojson'])}) |",
-                  f"| [`{rel(res['geo:dta'])}`]({rel(res['geo:dta'])}) | Stata, long panel (labels and notes) | "
-                  f"[raw]({store.raw_url(res['geo:dta'])}) |",
-                  "", f"The wide files have one row per {sid} unit, with its name, the units it lies in, "
-                  "its source keys and area, then every variable once per year, `<variable>_<year>` "
-                  f"(e.g. `{_example_column(res)}`); a variable has a column for every year, empty where it "
-                  "has no values. The GeoPackage carries the analysis boundaries and a second table, "
-                  "`variables`, that describes every column (label, description, unit, source, reference "
-                  "year); the GeoJSON carries lighter boundaries for web maps.",
+                  f"| [`{rel(res['geo:dta'])}`]({rel(res['geo:dta'])}) | Stata, long panel (labels and notes)"
+                  f"{', zipped' if zipped else ''} | [raw]({store.raw_url(res['geo:dta'])}) |",
+                  "", _wide_text(dataset, res),
                   "", "The Stata file (format 118, Stata 14 and later) is the panel with each unit's name, the "
                   "units it lies in (as text and as labelled codes), its source keys and area, and a numeric "
-                  "`unit_id` labelled with the unit's name; it opens declared as a panel (`xtset unit_id year`). "
-                  "Every variable has a label, and `notes <variable>` shows how it was built; `notes _dta` "
-                  "describes the dataset and how to cite it.",
+                  "`unit_id` labelled with the unit's name; "
+                  + ("`ym` is the month as a Stata date (`%tm`), and the file opens declared as a panel "
+                     "(`xtset unit_id ym`). " if monthly else "it opens declared as a panel (`xtset unit_id year`). ")
+                  + "Every variable has a label, and `notes <variable>` shows how it was built; `notes _dta` "
+                  "describes the dataset and how to cite it."
+                  + (" It is zipped: unzip it first (`unzipfile` in Stata). The CSV is gzipped: pandas and "
+                     "most tools read it as it is." if zipped else ""),
                   "", "| Variable | Label | Description | Unit | Coverage | Aggregation | Source |",
                   "| --- | --- | --- | --- | --- | --- | --- |"]
         for f in res["schema"]["fields"]:
@@ -265,24 +309,60 @@ def write_docs(dataset: str) -> None:
             lines.append(f"| `{f['name']}` | {f.get('title', '')} | {desc} | {f.get('geo:unit', '')} | "
                          f"{coverage(df, f['name'])} | {agg} | {f.get('geo:source', '')} |")
     native = pkg["resources"][0]
+    col = len(f'geo.dictionary("{dataset}")') + 21          # the column of the comments
+    aligned = lambda code, note: f"{code.ljust(col - 1) if len(code) < col - 1 else code + '  '} # {note}"
+    if metadata.frequency(native) == "monthly":
+        months = metadata.resource_months(native)
+        load = [aligned(f'df = geo.load("{dataset}")', "panel: one row per unit and month"),
+                aligned(f'dec = geo.load("{dataset}", months=12)', "every December"),
+                aligned(f'span = geo.load("{dataset}", periods=("{months[-12]}", "{months[-1]}"))', "a range of months"),
+                aligned("per_year = geo.annual(df)", "yearly means, with the months behind each"),
+                aligned(f'gdf = geo.load("{dataset}", periods="{months[-1]}", geometry=True)',
+                        "one month, with boundaries"),
+                aligned(f'wide = geo.load("{dataset}", wide=True)', "one row per unit, a column per variable and month")]
+    else:
+        load = [f'df = geo.load("{dataset}")                      # panel: one row per unit and year',
+                f'gdf = geo.load("{dataset}", geometry=True)      # with {native["geo:scale"]} boundaries',
+                f'wide = geo.load("{dataset}", wide=True)         # one row per unit, a column per variable and year']
+    coarser = [r["geo:scale"] for r in pkg["resources"][1:]]
+    if coarser:
+        load.append(aligned(f'top = geo.load("{dataset}", scale="{coarser[0]}")', f"the published {coarser[0]} values"))
+    if pkg.get("geo:breaks"):
+        load.append(aligned(f'geo.breaks("{dataset}")', "breaks in the series (see below)"))
     lines += ["", "## Load it", "", "```python",
               f"!pip install -q {PACKAGE}                       # Google Colab",
               f"import {PACKAGE} as geo", "",
               f'geo.dictionary("{dataset}")                     # variables, units, aggregation rules',
-              f'df = geo.load("{dataset}")                      # panel: one row per unit and year',
-              f'gdf = geo.load("{dataset}", geometry=True)      # with {native["geo:scale"]} boundaries',
-              f'wide = geo.load("{dataset}", wide=True)         # one row per unit, a column per variable and year',
+              *load,
               "```", "", COLAB_BADGE, "", "Without the package:", "", "```python", "import pandas as pd",
               "import geopandas as gpd", "",
               f'df = pd.read_csv("{store.raw_url(native["geo:path"])}")',
               f'wide = gpd.read_file("{store.raw_url(native["geo:gpkg"])}", layer="{dataset}")',
               "```", "", COLAB_BADGE]
+    if pkg.get("geo:breaks"):
+        lines += ["", "## Breaks in the series", "",
+                  "The functions that compare periods (`geo.change`, `geo.map(change=True)`, `geo.beta_convergence`, "
+                  "`geo.trend`, `geo.transitions`...) warn when the periods they compare cross one of these, and "
+                  "their `.interpret()` says so (`geo.breaks()` lists them):", ""]
+        for b in pkg["geo:breaks"]:
+            where = (f"between {b['between'][0]} and {b['between'][1]}" if b.get("between")
+                     else ", ".join(str(p) for p in b.get("periods", [])))
+            text = f"- **{b.get('kind', 'break').capitalize()}, {where}:** {b.get('label', '')}"
+            text = text.rstrip(".") + "."
+            if b.get("description"):
+                text += f" {b['description'][:1].upper()}{b['description'][1:]}".rstrip(".") + "."
+            if b.get("adjusted"):
+                text += " This dataset adjusts for it."
+            if b.get("fields"):
+                text += " Applies to: " + ", ".join(f"`{f}`" for f in b["fields"]) + "."
+            lines.append(text.replace("..", "."))
     if pkg.get("geo:notes"):
         lines += ["", "## Notes", ""] + [f"- {n}" for n in pkg["geo:notes"]]
     if pkg.get("geo:notebooks"):
         lines += ["", "## Related notebooks", ""] + [f"- [{n['title']}]({n['path']})" for n in pkg["geo:notebooks"]]
     lines += ["", "## Sources", ""] + [
-        f"- {s['title']}" + (f" {s['path']}" if s.get("path") else "") for s in pkg["sources"]]
+        f"- {s['title']}" + (f" {s['path']}" if s.get("path") and s["path"] not in s["title"] else "")
+        for s in pkg["sources"]]
     lines += ["", "## Cite", "", "Please cite, in this order, the original sources, the observatory that processes "
               "and maintains these data, and the other sources:", ""]
     lines += [f"{i}. {c}" for i, c in enumerate(metadata.citations(pkg), 1)]
@@ -296,10 +376,36 @@ def write_docs(dataset: str) -> None:
     print(f"  wrote {folder}README.md")
 
 
-def _example_column(res: dict) -> str:
-    """A wide column name to show in the README: the first variable in the last year."""
-    var = next((f["name"] for f in res["schema"]["fields"] if f.get("geo:role", "variable") == "variable"), "variable")
+def _example_column(res: dict, var: str | None = None) -> str:
+    """A wide column name to show in the README: the first variable in the last period."""
+    var = var or next((f["name"] for f in res["schema"]["fields"] if f.get("geo:role", "variable") == "variable"),
+                      "variable")
+    months = metadata.resource_months(res)
+    if months:
+        return f"{var}_{months[-1].replace('-', 'm')}"
     return f"{var}_{metadata.resource_years(res)[-1]}"
+
+
+def _wide_text(dataset: str, res: dict) -> str:
+    """The README's paragraph on the wide files of a resource."""
+    sid = res["geo:scale"]
+    chosen = metadata.wide_variables(dataset, sid)
+    if metadata.frequency(res) == "monthly":
+        per, pattern = "month", "`<variable>_<year>m<month>`"
+    else:
+        per, pattern = "year", "`<variable>_<year>`"
+    which = "every variable" if chosen is None else (
+        "the variables " + ", ".join(f"`{v}`" for v in chosen))
+    text = (f"The wide files have one row per {sid} unit, with its name, the units it lies in, "
+            f"its source keys and area, then {which} once per {per}, {pattern} "
+            f"(e.g. `{_example_column(res, chosen[0] if chosen else None)}`); a variable has a column for every {per}, "
+            "empty where it has no values. The GeoPackage carries the analysis boundaries and a second table, "
+            "`variables`, that describes every column (label, description, unit, source, reference "
+            "year); the GeoJSON carries lighter boundaries for web maps.")
+    if chosen is not None:
+        text += (" The long files (CSV, Parquet, Stata) and `geo.load()` carry every variable; "
+                 "`geo.load(dataset, wide=True, variables=[...])` makes a wide table of any of them.")
+    return text
 
 
 def link(lic: dict) -> str:
@@ -317,11 +423,12 @@ def write_catalog() -> None:
         for res in pkg["resources"]:
             first, last = res["geo:period"]
             csv, pq = (res[k].removeprefix("data/") for k in ("geo:path", "geo:parquet"))
-            wide = "".join(f" · [`{label}`]({res[k].removeprefix('data/')})"
-                           for k, label in (("geo:gpkg", "_wide.gpkg"), ("geo:geojson", "_wide.geojson"),
-                                            ("geo:dta", ".dta")) if res.get(k))
+            wide = "".join(f" · [`{Path(res[k]).name.removeprefix(ds)}`]({res[k].removeprefix('data/')})"
+                           for k in ("geo:gpkg", "geo:geojson", "geo:dta") if res.get(k))
+            months = metadata.resource_months(res)
+            span = f"{months[0]} to {months[-1]}" if months else f"{first}–{last}"
             table.append(f"| [`{ds}/`]({ds}/) | {pkg['title']} | `{res['geo:scale']}` | "
-                         f"{first}–{last} | [`{csv}`]({csv}) · [`.parquet`]({pq}){wide} |")
+                         f"{span} | [`{csv}`]({csv}) · [`.parquet`]({pq}){wide} |")
             for f in res["schema"]["fields"]:
                 rows.append({"dataset": ds, "scale": res["geo:scale"], "varname": f["name"],
                              "varlabel": f.get("title", ""), "description": f.get("description", ""),
@@ -333,7 +440,8 @@ def write_catalog() -> None:
     readme = ["# Data", "",
               f"> Generated by `{PACKAGE} build`. One folder per dataset: its `README.md` (variables, sources, "
               "how to load and cite it), its metadata `datapackage.json`, and one subfolder per map or scale with "
-              "the panel (one row per unit `geo_id` and `year`, variables as columns) as CSV and Parquet, and "
+              "the panel (one row per unit `geo_id` and `year`, and `month` for monthly data, variables as columns) "
+              "as CSV and Parquet, and "
               "wide (one row per unit, a column per variable and year, with boundaries) as GeoPackage and "
               "GeoJSON, and the panel for Stata (`.dta`, with names, labels and notes). `index.json` lists the "
               "datasets.",

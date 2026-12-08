@@ -19,7 +19,7 @@ A map of poverty almost always shows patches: poor municipalities next to poor o
 3. **Test the whole map** with global Moran's I: are similar values closer together than chance would put them?
 4. **Locate the clusters** with local Moran statistics (LISA).
 
-It then repeats the tests with another definition of neighbour, and with a dataset that does not cover every municipality.
+It then repeats the tests with another definition of neighbour, with a dataset that does not cover every municipality in every year, and with one on another map.
 
 ```{python}
 #| eval: false
@@ -140,7 +140,7 @@ for name, w in [("queen", w_queen), ("rook", w_rook), ("6 nearest", w_knn),
 pd.DataFrame(rows)
 ```
 
-Under queen contiguity a municipality has 5.5 neighbours on average, between 1 and 12. Rook is almost the same (5.4). The distance band is very different: its default threshold is the smallest distance at which every unit has at least one neighbour, about 152 km here, which is set by the most remote municipality and gives the others 43 neighbours on average and up to 87. A distance band suits units of similar size; Bolivia's municipalities are not.
+Under queen contiguity a municipality has 5.5 neighbours on average, between 1 and 12. Rook is almost the same (5.4). The distance band is very different: its default threshold is the smallest distance at which every unit has at least one neighbour, about 152 km here, which is set by the most remote municipality and gives the others 44 neighbours on average and up to 87. A distance band suits units of similar size; Bolivia's municipalities are not.
 
 ### The island
 
@@ -298,26 +298,38 @@ pd.crosstab(both["cluster_queen"], both["cluster_knn"])
 
 83% of the municipalities (286 of 343) get the same type. No municipality changes from one type to a different one: every disagreement is between a type and "Not significant". 12 of the 35 High-High municipalities of the queen weights are not significant with the six nearest neighbours, and 25 municipalities that were not significant become Low-Low. The centres of the clusters are stable and their edges are not, which is the same lesson as with `alpha`.
 
-## 6. Another map, and fewer units
+## 6. Fewer units, and another map
 
-Not every dataset is on the 343-unit map. Night-time lights per capita (`ntl`, in logarithms as `ln_NTLpc`, 2012–2020) were computed on the municipal map of 2015 and are published on it: `map339`, 339 municipalities, without the four units created since (`geo.info("ntl")` explains it). The two maps share their geo IDs, and the dataset records its map, so the functions draw its units and find their neighbours on `map339` by themselves. Some municipalities also lack a value in some years.
+Not every dataset has a value for every municipality in every year. Night-time lights (`ntl_viirs`, yearly from 1992 to 2024, from NTL4Bolivia, the Subnational Nighttime Lights Atlas of Bolivia; [Mendez, 2026](https://doi.org/10.5281/zenodo.24919719)) are on `map343`, like the SDG Atlas. The logarithm of a municipality's mean light, `ln_ntl_mean`, is missing where the municipality had no light at all, which happens to a few of them in some years.
 
-Nothing changes in the calls. The functions use the units that have data, and build the weights among those units only, on the dataset's map:
-
-```{python}
-ntl = geo.moran("ntl", "ln_NTLpc", year=2020)
-print(round(ntl.moran_i, 3), ntl.p_sim, "|", ntl.w_spec)
-```
-
-The description of the weights ends in `n=334 (on map339)`: the 334 municipalities with a value in 2020, on the map of 2015. With `year="all"`, Moran's I is computed on the municipalities that have a value in every year, so that the years are comparable:
+Nothing changes in the calls. The functions use the units that have data, and build the weights among those units only:
 
 ```{python}
-geo.moran("ntl", "ln_NTLpc", year="all")
+lights = geo.moran("ntl_viirs", "ln_ntl_mean", year=2024)
+print(round(lights.moran_i, 3), lights.p_sim, "|", lights.w_spec)
 ```
 
-That leaves 322 municipalities (`n_obs`). Moran's I of night-time lights per capita stays between 0.42 and 0.46 in the nine years: lights are clustered, and about as much in 2020 as in 2012.
+The description of the weights ends in `n=339 (on map343)`: the 339 of the 343 municipalities with a value in 2024. Moran's I is 0.583, and no shuffle reached it.
 
-Two things to keep in mind with partial coverage. A unit without data is not a neighbour of anyone: the municipalities around it have one neighbour fewer, and one that loses all of them is attached to its nearest unit, like the island above. And the result describes the units in the analysis, not the country: here 334 or 322 municipalities of the 339 of 2015. Always check `n` and the map in `w_spec`, or `n_obs`, before comparing results between datasets. A table you put together yourself from datasets on both maps (by merging them on `geo_id`) does not record a map, and the functions then ask for it: `map="map339"` or `map="map343"`.
+With `year="all"`, Moran's I is computed on the municipalities that have a value in every year, so that the years are comparable. A long series can have breaks, though, and this one has two (`geo.breaks("ntl_viirs")` lists them): the satellites change between 2011 and 2012, and the source's input changed again in January 2017, a step that lifts dim municipalities most. A comparison of years across a break compares two ways of measuring, and the functions warn when one does (a `geo.BreakWarning`). Load only the years from 2017, which cross none:
+
+```{python}
+lights = geo.load("ntl_viirs", variables="ln_ntl_mean", years=range(2017, 2025))
+geo.moran(lights, "ln_ntl_mean", year="all")
+```
+
+That leaves 335 municipalities (`n_obs`). Moran's I of night-time light stays between 0.57 and 0.58 in the eight years: lights are clustered, and about as much in 2024 as in 2017.
+
+Not every dataset is on the 343-unit map either. Population (`pop`, gridded estimates for 2001–2020) was computed on the municipal map of 2015 and is published on it: `map339`, 339 municipalities, without the four units created since (`geo.info("pop")` explains it). The two maps share their geo IDs, and the dataset records its map, so the functions draw its units and find their neighbours on `map339` by themselves:
+
+```{python}
+density = geo.moran("pop", "ln_pop_density", year=2020)
+print(round(density.moran_i, 3), density.p_sim, "|", density.w_spec)
+```
+
+Here the weights end in `n=339 (on map339)`: every municipality of the map of 2015. Moran's I of the logarithm of population density is 0.626 in 2020. The count is the same as for the lights in 2024 and the units are not, which is why `w_spec` names the map.
+
+Two things to keep in mind with partial coverage. A unit without data is not a neighbour of anyone: the municipalities around it have one neighbour fewer, and one that loses all of them is attached to its nearest unit, like the island above. And the result describes the units in the analysis, not the country: here 339 or 335 of the 343 municipalities for the lights. Always check `n` and the map in `w_spec`, or `n_obs`, before comparing results between datasets. A table you put together yourself from datasets on both maps (by merging `pop` with an SDG dataset on `geo_id`, say) does not record a map, and the functions then ask for it: `map="map339"` or `map="map343"`.
 
 ## In short
 
@@ -326,7 +338,7 @@ Two things to keep in mind with partial coverage. A unit without data is not a n
 - Global Moran's I tests the whole map against random placement. Multidimensional poverty is clustered in both censuses (0.44 and 0.42 under queen contiguity), although it fell in every municipality.
 - LISA locates the clusters: 35 High-High and 51 Low-Low municipalities in 2024 at the 5% level. Their centres are stable when `alpha` or the weights change; their edges are not.
 - The sign and significance of the global result hold under every definition of neighbour tried here; its size does not, so always report the weights.
-- With partial coverage the functions use the units with data, on the dataset's own map (`map343` or `map339`). Check how many units, and which map, `w_spec` reports.
+- With partial coverage the functions use the units with data, on the dataset's own map (`map343` or `map339`). Check how many units, and which map, `w_spec` reports. Over many years, keep to the years between the breaks of a series.
 - All of this describes a pattern. None of it says what produced it.
 
 ## Where next
@@ -339,6 +351,10 @@ Two things to keep in mind with partial coverage. A unit without data is not a n
 - Reference: [`map`](../reference/map.qmd), [`weights`](../reference/weights.qmd), [`connectivity`](../reference/connectivity.qmd), [`moran`](../reference/moran.qmd), [`lisa`](../reference/lisa.qmd).
 
 ## References
+
+### Data
+
+- Mendez, C. (2026). [NTL4Bolivia: The Subnational Nighttime Lights Atlas of Bolivia](https://doi.org/10.5281/zenodo.24919719) [Data set, version 2.2]. The source of the night-time lights in this article (`ntl_viirs`): yearly and monthly series for Bolivia's 343 municipalities, 1992–2024.
 
 ### Foundations
 

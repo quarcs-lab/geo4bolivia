@@ -12,7 +12,7 @@ image-alt: "Rolls of Andean aguayo textiles of different heights standing side b
 </div>
 ```
 
-The [Explore](../explore.qmd) page tours the exploration functions one by one. This article uses them the way an analysis does: it starts from questions about one indicator, **multidimensional poverty**, and picks the function that answers each. Along the way it points out six pitfalls of these data, which are collected in a table at the end.
+The [Explore](../explore.qmd) page tours the exploration functions one by one. This article uses them the way an analysis does: it starts from questions about one indicator, **multidimensional poverty**, and picks the function that answers each. Along the way it points out seven pitfalls of these data, which are collected in a table at the end.
 
 The questions:
 
@@ -185,56 +185,90 @@ Even in logs the association is weak (r = −0.23): the line accounts for 5% of 
 
 ## 6. What does the trend of night-time lights add?
 
-Poverty is observed twice, twelve years apart. Night-time lights, measured by satellite, are observed every year from 2012 to 2020; the dataset's description calls them a widely used proxy for local economic activity and electrification. The variable `ln_NTLpc` is the logarithm of radiance per person.
+Poverty is observed twice, twelve years apart. Night-time lights, measured by satellite and a common proxy for economic activity, are observed every year from 1992 to 2024 in `ntl_viirs`, one of the datasets of NTL4Bolivia, the Subnational Nighttime Lights Atlas of Bolivia. They are on the Atlas's map, `map343`. The variable `ln_ntl_mean` is the logarithm of the mean light over a municipality's land; it is missing where a municipality had no light at all.
 
 ```{python}
-ntl = geo.load("ntl", groups=["department"])
-res = geo.trend(ntl, "ln_NTLpc")
+ntl = geo.load("ntl_viirs", variables="ln_ntl_mean", groups=["department"])
+res = geo.trend(ntl, "ln_ntl_mean")
 res
 ```
 
-The mean of the logarithm rose from 13.1 to 13.9. A difference of 0.81 in a logarithm is a multiplication by about 2.25 (`exp(0.81)`), and 94% of the municipalities with data in both years ended higher. Most of the rise came in the first years: the mean reached 13.9 in 2017 and has stayed near that level since. That is what an annual series adds to two census snapshots: the path between them.
-
-Two more pitfalls come with this dataset.
+Over the whole series the mean of the logarithm rose from −5.90 to −3.15, and 96% of the municipalities with data in both years ended higher. That number is not a growth rate, though: the figure marks two breaks in the series, and `res.interpret()` names them.
 
 ::: {.callout-warning}
-## Pitfall 5: another map, 339 units, and gaps within them
-`pop`, `ntl` and the satellite embeddings were computed on the municipal map of 2015, and they are published on it: `map339`, 339 municipalities, while the SDG Atlas uses SDSN Bolivia's map of 2025, `map343`. The four units created since 2015 have no values, and six municipalities that lost territory to them carry the values of their 2015 territory. The two maps share their geo IDs, so a municipality has the same ID on both. On top of that, `ln_NTLpc` is missing in the years in which no lit pixel remained in a municipality.
+## Pitfall 5: long series have breaks
+A series assembled from several satellites is not one instrument read every year. The metadata record where it changes, and `geo.breaks()` lists them:
 :::
 
 ```{python}
-print(res.notes[0])
-units = geo.units("map343")
-missing = units.loc[~units["geo_id"].isin(ntl["geo_id"]), ["geo_id"]]
-missing.merge(mpi[mpi["year"] == 2024]).sort_values("sdg1_2_mpi")[
-    ["geo_id", "name", "department", "sdg1_2_mpi"]]
+geo.breaks("ntl_viirs")[["kind", "between", "periods", "label"]]
 ```
 
-The four units left out are not a random sample: they include TIOC-Raqaypampa, the poorest municipality in both periods. And because the number of municipalities with data grows from 324 in 2012 to 337 in 2019, part of the trend comes from dimly lit municipalities entering the sample. The dataset has a second variable for this, `ln_t400NTLpc`, a smoothed trend that is complete for all 339 units in every year; on it, the mean rises by 1.01 instead of 0.81.
-
-How do lights relate to poverty? The two datasets share one year, 2012. They are on different maps, so `geo.combine()` does not put them together by itself; because the maps share their geo IDs, a merge on `geo_id` and `year` pairs each municipality with itself (keeping in mind that six of them changed territory between the maps). `geo.scatter()` then uses the shared year when asked:
+Until 2011 the lights are reconstructed from the older DMSP satellites; from 2012 they come from VIIRS, and a change across that seam mixes growth with the change of satellite. The source's VIIRS input changed again in January 2017, a step that lifts dim units most, and 1992 and 2012 cover only April to December. The functions that compare periods raise a `geo.BreakWarning` when they cross a break, and their `.interpret()` says so. Compare within one era, here from 2013, the first full VIIRS year:
 
 ```{python}
-lights = geo.load("sdg01", variables="sdg1_2_mpi", years=2012).merge(
-    geo.load("ntl", variables="ln_NTLpc", years=2012), on=["geo_id", "year"])
-geo.scatter(lights, "ln_NTLpc", "sdg1_2_mpi", year=2012)
+geo.trend(ntl, "ln_ntl_mean", by="department", first=2013, last=2024)
 ```
 
-Across the 324 municipalities with both values, poverty is lower where lights per person are higher (r = −0.58): one more unit of the logarithm (2.7 times the radiance per person) goes with an index 0.043 lower, on average. Lights account for about a third of the variation in poverty (R² = 0.34), so they are an informative but rough proxy.
+Between 2013 and 2024 the mean rose by 1.16, a factor of about 3.2 (`exp(1.16)`), and 97% of the municipalities with data in both years ended higher. Every department's mean rose, Beni's the most (+1.75) and Pando's the least (+0.41). The window still crosses the step of 2017; `first=2017` avoids both breaks, and the rise is then 0.60. The number of municipalities with a value also changes, from 329 in 2013 to 339 in 2024, because the logarithm is missing where there was no light: say how many units a change rests on. [Time series with breaks and monthly data](time-breaks.qmd) goes further.
+
+How do lights relate to poverty? Both datasets are on `map343`, so `geo.combine()` puts them in one panel, here for the period they share:
+
+```{python}
+both = geo.combine({"sdg01": ["sdg1_2_mpi"], "ntl_viirs": ["ln_ntl_mean"]},
+                   scale="map343", years=2024)
+geo.scatter(both, "ln_ntl_mean", "sdg1_2_mpi")
+```
+
+Across the 339 municipalities with both values (the four with no light in 2024 have no logarithm), poverty is lower where the lights are brighter (r = −0.43): one more unit of the logarithm (2.7 times the light) goes with an index 0.0095 lower, on average. Lights account for 18% of the variation in poverty (R² = 0.18). Around 2012 the association was stronger. The first period of the Atlas has no full year of VIIRS lights, so the comparison pairs it with 2013, and says so:
+
+```{python}
+mpi12 = geo.load("sdg01", variables="sdg1_2_mpi", years=2012)
+ntl13 = geo.load("ntl_viirs", variables="ln_ntl_mean", years=2013)
+early = mpi12.merge(ntl13.drop(columns="year"), on="geo_id")   # ~2012 with 2013
+fit = geo.scatter(early, "ln_ntl_mean", "sdg1_2_mpi")
+print(fit.n, "municipalities | r =", round(fit.corr, 2), "| R² =", round(fit.r2, 2))
+```
+
+Lights are an informative but rough proxy for poverty, and a weaker one in 2024 than around 2012.
 
 ::: {.callout-warning}
 ## Pitfall 6: not every variable can be aggregated
-A mean of logarithms is not the logarithm of the department's lights per person, so the metadata gives `ln_NTLpc` the rule `none` and `geo.aggregate()` refuses to guess:
+A mean of logarithms is not the logarithm of the department's mean light, so the metadata give `ln_ntl_mean` the rule `none`. NTL4Bolivia publishes its own department values, computed from the pixels of each department, and `geo.aggregate()` returns them when it is given the dataset's own municipal values:
 :::
 
 ```{python}
+dep = geo.aggregate(ntl, to="department", variables="ln_ntl_mean")
+print("taken as published:", dep.attrs["geo:published"])
+simple = ntl.groupby(["department", "year"], as_index=False)["ln_ntl_mean"].mean()
+dep = geo.add_names(dep).merge(simple.rename(columns={"department": "name"}),
+                               on=["name", "year"], suffixes=("", "_simple"))
+dep.loc[dep["year"] == 2024, ["name", "ln_ntl_mean", "ln_ntl_mean_simple"]].round(2)
+```
+
+In La Paz the published value for 2024 is −1.71, the logarithm of the department's mean light; the mean of its municipalities' logarithms is −2.83. Asked to compute the value from the municipalities instead (`published=False`), `geo.aggregate()` refuses to guess:
+
+```{python}
 try:
-    geo.aggregate(ntl, to="department", dataset="ntl", variables="ln_NTLpc")
+    geo.aggregate(ntl, to="department", variables="ln_ntl_mean", published=False)
 except ValueError as error:
     print(error)
 ```
 
-To compare departments, either ask for the mean of the municipalities explicitly (`rules={"ln_NTLpc": "mean"}`) and describe it as such, or rebuild the totals (lights = exp(`ln_NTLpc`) × population), sum them and take the logarithm again, as [Building your own indicators](../articles/own-indicators.qmd) does. The result's `n_units` and `coverage` columns tell how many municipalities each department value rests on.
+Your own variables have no published values. To compare departments, either ask for the mean of the municipalities explicitly (`rules={"ln_ntl_mean": "mean"}, published=False`) and describe it as such, or aggregate the totals and take the logarithm again, as [Building your own indicators](../articles/own-indicators.qmd) does with the total light, `ntl_sum`.
+
+::: {.callout-warning}
+## Pitfall 7: two municipal maps
+Not every dataset is on the Atlas's map. `pop` and the satellite embeddings (`emb`) were computed on the municipal map of 2015 and are published on it: `map339`, 339 municipalities. The four units created since 2015 have no values, and six municipalities that lost territory to them carry the values of their 2015 territory. The two maps share their geo IDs, so a municipality has the same ID on both.
+:::
+
+```{python}
+pop = geo.load("pop", years=2020)
+missing = mpi[(mpi["year"] == 2024) & ~mpi["geo_id"].isin(pop["geo_id"])]
+missing.sort_values("sdg1_2_mpi")[["geo_id", "name", "department", "sdg1_2_mpi"]]
+```
+
+The four units left out are not a random sample: they include TIOC-Raqaypampa, the poorest municipality in both periods. A table that merges datasets of the two maps no longer records its map, so pass `map=` when it goes to a spatial function.
 
 ## The pitfalls, in one table
 
@@ -244,15 +278,16 @@ To compare departments, either ask for the mean of the municipalities explicitly
 | Skewed variables | poverty near zero, population | look at the distribution; use logs or ranks for relative differences, and say which |
 | Municipal means are not department values | any `by="department"` summary | `geo.aggregate()` with the metadata rules; they approximate the official figures |
 | Complete cases | `geo.correlation()` with a variable that has gaps | read `.n` and `.notes`; correlate fewer variables or one year |
-| Two municipal maps (339 and 343 units) | `pop`, `ntl`, `emb` against the SDG data | check which units are missing; they are not a random sample. Pass `map=` when a merged table goes to a spatial function |
-| Variables without an aggregation rule | logs, trends, ranks | aggregate the underlying totals, or state an explicit rule |
+| Breaks in long series | the night-time lights (`ntl_*`): a seam between satellites, a step in 2017, partial years in `ntl_viirs` | `geo.breaks()`; compare periods within one era, and heed `geo.BreakWarning` |
+| Variables without an aggregation rule | logs, ranks | take the published values where a dataset has them; otherwise aggregate the underlying totals, or state an explicit rule |
+| Two municipal maps (339 and 343 units) | `pop`, `emb` against the SDG data | check which units are missing; they are not a random sample. Pass `map=` when a merged table goes to a spatial function |
 
 ## In short
 
 - Multidimensional poverty fell in all 343 municipalities between the censuses of 2012 and 2024; the municipal mean went from 0.234 to 0.063.
 - Absolute gaps between municipalities narrowed and relative gaps widened: the distribution is now skewed, with a tail of high values.
 - Departments differ, and municipalities within a department differ more. Population-weighted department values are about half the simple municipal means in several departments.
-- Poverty is associated with unsatisfied basic needs, lower urbanization and lower night-time lights per person. None of these associations says what causes what.
+- Poverty is associated with unsatisfied basic needs, lower urbanization and dimmer night-time lights. None of these associations says what causes what.
 - Read the metadata first: the reference years, the units covered and the aggregation rule decide what a number means.
 
 ## Where next

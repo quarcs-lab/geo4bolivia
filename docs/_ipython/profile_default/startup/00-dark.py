@@ -60,6 +60,25 @@ def _g4_dark_setup():
         return colour is not None and not _light(colour) and str(colour).strip().lower() not in {"", "none"}
 
 
+    def _ink(colour) -> bool:
+        """Whether a line colour is near-black ink (reference lines), not a series colour."""
+        if colour is None:
+            return False
+        c = str(colour).strip().lower()
+        if c in {"black"}:
+            return True
+        if c.startswith("#") and len(c) in (4, 7):
+            c = c[1:]
+            if len(c) == 3:
+                c = "".join(ch * 2 for ch in c)
+            r, g, b = (int(c[i:i + 2], 16) for i in (0, 2, 4))
+        elif c.startswith("rgb"):
+            r, g, b = (float(v) for v in c[c.index("(") + 1:c.index(")")].split(",")[:3])
+        else:
+            return False
+        return 0.299 * r + 0.587 * g + 0.114 * b < 90
+
+
     def _darken(fig) -> None:
         """The site's dark template over the package's light one, dark tiles, boxes and colour bars."""
         layout = fig.layout
@@ -95,7 +114,8 @@ def _g4_dark_setup():
             if shape.line is not None and _dark(shape.line.color):
                 shape.line.color = "rgba(227,236,234,0.35)"
         for trace in fig.data:
-            if trace.type == "scatter" and "lines" in str(trace.mode) and _dark(trace.line.color):
+            # near-black ink only: Plotly's own series colours (luminance ~120-130) keep their hues
+            if trace.type == "scatter" and "lines" in str(trace.mode) and _ink(trace.line.color):
                 trace.line.color = _TEXT
             bar = getattr(trace, "colorbar", None)
             if bar is not None:

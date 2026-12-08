@@ -7,6 +7,7 @@ once they are registered::
     geo.search("poverty")              # which variables match, in which datasets and years
     geo.info("<dataset>")              # what a dataset is, its coverage, sources, license, citation
     geo.reference_years("<dataset>")   # the actual years behind each stored year
+    geo.breaks("<dataset>")            # breaks in its series: seams, steps, partial periods
     geo.cite("<dataset>")              # how to cite it: original sources, the observatory, the rest
     geo.labels(df)                     # {column: readable label}, for plot labels=
     geo.describe(df)                   # summary statistics per variable and year
@@ -21,7 +22,7 @@ import unicodedata
 
 import pandas as pd
 
-from . import metadata, project
+from . import _time, metadata, project
 from .scales import get as get_scale
 
 
@@ -72,7 +73,7 @@ def search(text: str, dataset: str | None = None, ref: str | None = None) -> pd.
         if not all(w in hay for w in words):
             continue
         rows.append({"dataset": ds, "variable": f["name"], "label": f.get("title", f["name"]),
-                     "unit": f.get("geo:unit", ""), "years": metadata.years_text(metadata.resource_years(res)),
+                     "unit": f.get("geo:unit", ""), "years": metadata.periods_text(res),
                      "scale": res["geo:scale"], "units": res.get("geo:units"),
                      "description": f.get("description", ""),
                      "_score": sum(w in head for w in words)})
@@ -121,6 +122,47 @@ def reference_years(dataset: str, variable: str | None = None, scale: str | None
     if variable and not rows:
         raise ValueError(f"{dataset!r} has no variable {variable!r}; see geo.dictionary({dataset!r})")
     return pd.DataFrame(rows, columns=["variable", "label", "year", "reference"])
+
+
+def breaks(dataset: str, variable: str | None = None, ref: str | None = None) -> pd.DataFrame:
+    """The breaks in a dataset's series, recorded in its metadata (``geo:breaks``).
+
+    A ``seam`` is where the series changes its source or sensor, a ``step`` where an input
+    changes within a source, and a ``partial`` period has fewer months or less coverage. The
+    functions that compare periods (``change``, ``map(change=True)``, ``beta_convergence``,
+    ``trend``, ``transitions``...) warn (``geo.BreakWarning``) when the periods they compare
+    cross a break, and their ``.interpret()`` says so; an ``adjusted`` break (the dataset
+    corrects for it) only gives a note.
+
+    Parameters
+    ----------
+    dataset
+        Dataset id
+    variable
+        Only the breaks that apply to this variable
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per break: ``kind``, ``between`` (the last period before it and the first
+        after it, ``"2011 | 2012"``), ``periods`` (the partial periods), ``label``,
+        ``description``, ``adjusted`` and ``fields`` (the variables it applies to; empty:
+        all). Empty when the dataset records none.
+    """
+    rows = []
+    known = {f["name"] for f in metadata.all_fields(dataset, ref)}
+    if variable is not None and variable not in known:
+        raise ValueError(f"{dataset!r} has no variable {variable!r}; see geo.dictionary({dataset!r})")
+    for entry in metadata.breaks(dataset, ref):
+        if variable is not None and not _time._applies(entry, variable):
+            continue
+        rows.append({"kind": entry.get("kind", ""),
+                     "between": " | ".join(str(p) for p in entry.get("between", [])),
+                     "periods": ", ".join(str(p) for p in entry.get("periods", [])),
+                     "label": entry.get("label", ""), "description": entry.get("description", ""),
+                     "adjusted": bool(entry.get("adjusted", False)),
+                     "fields": ", ".join(entry.get("fields", []))})
+    return pd.DataFrame(rows, columns=["kind", "between", "periods", "label", "description", "adjusted", "fields"])
 
 
 def _docs_url(dataset: str) -> str:
@@ -180,11 +222,12 @@ class DatasetInfo:
         self.title = pkg.get("title", dataset)
         self.description = pkg.get("description", "")
         self.coverage = [{"scale": r["geo:scale"], "units": r.get("geo:units"),
-                          "years": metadata.years_text(metadata.resource_years(r)),
+                          "years": metadata.periods_text(r), "frequency": metadata.frequency(r),
                           "variables": sum(f.get("geo:role", "variable") == "variable" for f in r["schema"]["fields"])}
                          for r in pkg["resources"]]
+        self.breaks = [_break_text(b) for b in pkg.get("geo:breaks", [])]
         mappings: dict[str, int] = {}
-        for f in pkg["resources"][0]["schema"]["fields"]:
+        for f in metadata.all_fields(dataset, ref):
             if f.get("geo:reference_years"):
                 text = "; ".join(f"{k}: {v}" for k, v in f["geo:reference_years"].items())
                 mappings[text] = mappings.get(text, 0) + 1
@@ -203,7 +246,8 @@ class DatasetInfo:
         out = []
         for c in self.coverage:
             units = f"{c['units']} {c['scale']} units" if c["units"] is not None else f"{c['scale']} units"
-            out.append(f"{units}, {c['years']}, {c['variables']} variables")
+            monthly = " (monthly)" if c.get("frequency") == "monthly" else ""
+            out.append(f"{units}, {c['years']}{monthly}, {c['variables']} variables")
         return out
 
     def __repr__(self) -> str:
@@ -213,6 +257,8 @@ class DatasetInfo:
         if self.reference_years:
             lines += ["", "Actual years behind the stored years (geo.reference_years)"]
             lines += [f"  - {k}  ({n} variables)" for k, n in self.reference_years.items()]
+        if self.breaks:
+            lines += ["", "Breaks in the series (geo.breaks)", *[wrap(f"- {b}") for b in self.breaks]]
         lines += ["", "License of the published files", *[f"  - {lic}" for lic in self.licenses], "", "Sources"]
         for s in self.sources:
             lines.append(wrap(f"- {s['title']}"))
@@ -235,6 +281,8 @@ class DatasetInfo:
         if self.reference_years:
             parts += ["<h4>Actual years behind the stored years</h4>",
                       li(f"{k} ({n} variables)" for k, n in self.reference_years.items())]
+        if self.breaks:
+            parts += ["<h4>Breaks in the series</h4>", li(self.breaks)]
         parts += ["<h4>License of the published files</h4>", li(self.licenses), "<h4>Sources</h4>",
                   li(f"{s['title']}" + (f" — License: {s['license']}" if s["license"] else "") for s in self.sources)]
         if self.citations:
@@ -247,9 +295,20 @@ class DatasetInfo:
         return "<div>" + "".join(parts) + "</div>"
 
 
+def _break_text(entry: dict) -> str:
+    """A break in words: ``"seam between 2011 and 2012: <label> (adjusted)"``."""
+    if entry.get("between"):
+        a, b = entry["between"]
+        where = f"{entry.get('kind', 'break')} between {a} and {b}"
+    else:
+        where = f"partial: {', '.join(str(p) for p in entry.get('periods', []))}"
+    return f"{where}: {entry.get('label', '')}" + (" (adjusted for in this dataset)" if entry.get("adjusted") else "")
+
+
 def info(dataset: str, ref: str | None = None) -> DatasetInfo:
-    """What a dataset is: description, coverage (scales, units, years), actual reference
-    years, license, sources with their licenses, citation, notes and notebooks.
+    """What a dataset is: description, coverage (scales, units, years or months), actual
+    reference years, breaks in its series, license, sources with their licenses, citation,
+    notes and notebooks.
 
     Parameters
     ----------
@@ -267,13 +326,15 @@ def info(dataset: str, ref: str | None = None) -> DatasetInfo:
 
 # --- labels and summaries ----------------------------------------------------------------
 
-_DERIVED = [  # suffixes written by geo.change(), most specific first
+_DERIVED = [  # suffixes written by geo.change() and the wide tables, most specific first
     (r"^(?P<v>.+)_pct_change$", "% change in {label}"),
     (r"^(?P<v>.+)_annual_change$", "Annual change in {label}"),
     (r"^(?P<v>.+)_rank_change$", "Rank change in {label}"),
     (r"^(?P<v>.+)_rank_(?P<y>\d{4})$", "Rank in {label}, {y}"),
+    (r"^(?P<v>.+)_rank_(?P<y>\d{4})m(?P<m>\d{2})$", "Rank in {label}, {y}-{m}"),
     (r"^(?P<v>.+)_change$", "Change in {label}"),
     (r"^(?P<v>.+)_(?P<y>\d{4})$", "{label}, {y}"),
+    (r"^(?P<v>.+)_(?P<y>\d{4})m(?P<m>\d{2})$", "{label}, {y}-{m}"),
 ]
 
 
@@ -310,10 +371,15 @@ def labels(data, own: dict[str, str] | None = None, ref: str | None = None) -> d
             raise TypeError("own= labels need a table, not a dataset id")
         data.attrs["geo_labels"] = {**(data.attrs.get("geo_labels") or {}), **{str(k): str(v) for k, v in own.items()}}
     if isinstance(data, str):
-        return {f["name"]: f.get("title", f["name"]) for f in metadata.fields(data, ref=ref)}
+        return {f["name"]: f.get("title", f["name"]) for f in metadata.all_fields(data, ref=ref)}
     known = {k: f.get("title", k) for k, f in metadata.field_index(ref).items()}
-    known.update({"geo_id": "geo ID", "name": "Unit name", "year": "Year", "n_units": "Units",
-                  "coverage": "Share of units with data", "scale": "Scale"})
+    for dataset in dict.fromkeys(_time.datasets_of(data).values()):   # the dataset the table came from wins
+        try:
+            known.update({f["name"]: f.get("title", f["name"]) for f in metadata.all_fields(dataset, ref)})
+        except KeyError:                                            # a dataset that is not (or no longer) here
+            continue
+    known.update({"geo_id": "geo ID", "name": "Unit name", "year": "Year", "month": "Month", "n_units": "Units",
+                  "n_months": "Months with data", "coverage": "Share of units with data", "scale": "Scale"})
     out = {}
     for col in data.columns:
         if col in known:
@@ -326,7 +392,8 @@ def labels(data, own: dict[str, str] | None = None, ref: str | None = None) -> d
         for pattern, template in _DERIVED:
             m = re.match(pattern, col)
             if m and m.group("v") in known:
-                out[col] = template.format(label=known[m.group("v")], y=m.groupdict().get("y", ""))
+                out[col] = template.format(label=known[m.group("v")], y=m.groupdict().get("y", ""),
+                                           m=m.groupdict().get("m", ""))
                 break
     out.update({c: label for c, label in (data.attrs.get("geo_labels") or {}).items() if c in data.columns})
     return out
@@ -351,7 +418,7 @@ def describe(df: pd.DataFrame, variables=None, by: str | None = "year", ref: str
         One row per variable (and group): ``variable``, ``label``, ``unit``, ``count``,
         ``mean``, ``std``, ``min``, ``p25``, ``median``, ``p75`` and ``max``.
     """
-    skip = {"geo_id", "year", "n_units", "coverage"} | ({by} if by else set())
+    skip = {"geo_id", "year", "month", "n_units", "n_months", "coverage"} | ({by} if by else set())
     if variables is None:
         variables = [c for c in df.columns if c not in skip and c != "geometry" and not c.endswith("_id")
                      and pd.api.types.is_numeric_dtype(df[c])]

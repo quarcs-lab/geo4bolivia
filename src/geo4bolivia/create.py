@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import io, metadata, project, store
+from . import _time, io, metadata, project, store
 from .aggregate import aggregate
 from .scales import ancestors, scales_of
 from .scales import get as get_scale
@@ -39,7 +39,8 @@ def normalize(text) -> str:
 
 
 def _candidates(units: pd.DataFrame) -> list[str]:
-    skip = {"scale", "parent_id", "area_km2"} | {c for c in units.columns if c.endswith("_id") and c != "geo_id"}
+    skip = {"scale", "parent_id", "area_km2"} | {c for c in units.columns
+                                                 if re.search(r"_id(_\d{4})?$", c) and c != "geo_id"}
     return [c for c in units.columns if c not in skip and units[c].notna().any()]
 
 
@@ -58,8 +59,11 @@ def link(df: pd.DataFrame, scale: str, on: str, key: str = "auto", errors: str =
     key
         The column of ``geo.units(scale)`` to match against: ``"name"``, a
         source code column of ``geo.units(scale)`` (e.g. ``"gid"`` for GADM codes), or
-        ``"auto"``: the column matching most values, with the others filling the
-        gaps (so mixed spellings from different sources still link). Matching ignores
+        ``"auto"``: the name and code column matching most values, with the others
+        filling the gaps (so mixed spellings from different sources still link).
+        ``"auto"`` leaves out the integer codes whose names end in ``_id`` (and
+        ``_id_<year>``), which are easily confused with other numbers: name them, e.g.
+        ``key="mun_id"``. Matching ignores
         accents, case, spaces and punctuation ("BântéayMéanchey" = "Banteay Meanchey").
         A value shared by several units (two municipalities with the same name) is
         ambiguous and links to none of them: link such units by a code instead.
@@ -94,7 +98,9 @@ def link(df: pd.DataFrame, scale: str, on: str, key: str = "auto", errors: str =
         a, b = ranked[0], ranked[1]
         shared = values[values.isin(a[2]) & values.isin(b[2])]
         if (shared.map(a[2]) != shared.map(b[2])).any():
-            raise ValueError(f"{on!r} matches both {a[1]!r} and {b[1]!r} with different units; pass key=...")
+            raise ValueError(f"{on!r} matches both {a[1]!r} and {b[1]!r} equally well, but some of its values name "
+                             f"different units in them (two lists of the same codes, e.g. before and after a "
+                             f"renumbering); pass key={a[1]!r} or key={b[1]!r}")
     best = ranked[0][1]
     ids = pd.Series(pd.NA, index=df.index, dtype="object")
     for hits, _, mapping in ranked:      # best column first, the others fill the gaps
@@ -132,7 +138,7 @@ def check(df: pd.DataFrame, scale: str | None = None, time: str | None = "year",
     """Problems that would stop ``df`` from being a valid panel at ``scale`` (empty list = OK).
 
     Checks: a ``geo_id`` column, ids known at the scale, one row per unit (and
-    year) and integer years.
+    year, and month for monthly data) and integer years (and months, 1 to 12).
 
     Parameters
     ----------
@@ -165,6 +171,12 @@ def check(df: pd.DataFrame, scale: str | None = None, time: str | None = "year",
     if unknown:
         problems.append(f"geo_id not found at scale {scale!r}: {unknown[:5]}")
     keys = ["geo_id"] + ([time] if time and time in df.columns else [])
+    if time == "year" and "month" in df.columns:          # monthly data: one row per unit and month
+        keys.append("month")
+        if not pd.api.types.is_integer_dtype(df["month"]):
+            problems.append("'month' is not an integer column")
+        elif not df["month"].between(1, 12).all():
+            problems.append("'month' has values outside 1-12")
     if df.duplicated(keys).any():
         problems.append(f"{df.duplicated(keys).sum()} duplicate rows for {keys}")
     if time and time in df.columns and not pd.api.types.is_integer_dtype(df[time]):
@@ -189,7 +201,8 @@ def combine(datasets, scale: str, years=None, extra=(), rules: dict | None = Non
     years
         As in ``geo.load``
     extra
-        Your own panels (with ``geo_id`` and ``year``) at ``scale``
+        Your own panels (with ``geo_id`` and ``year``) at ``scale``. Tables are joined on
+        the time columns both have, so annual data repeat across the months of monthly data
     rules
         Aggregation rules overriding the metadata, ``{variable: rule}``
 
@@ -213,7 +226,7 @@ def combine(datasets, scale: str, years=None, extra=(), rules: dict | None = Non
                                  f"Use geo.overlay() to move it, then pass the result in extra=.")
             have = dict(metadata.aggregation_rules(ds, at, ref), **(rules or {}))
             candidates = [v for v in metadata.variables(ds, at, ref) if v in df.columns]
-            df = df[["geo_id", "year", *candidates]]
+            df = df[["geo_id", *_time.keys(df), *candidates]]
             keep = [v for v in candidates if have.get(v, "none") != "none"]
             dropped = [v for v in candidates if v not in keep]
             if dropped:
@@ -228,13 +241,20 @@ def combine(datasets, scale: str, years=None, extra=(), rules: dict | None = Non
         for c in df.columns:
             seen[c] = seen.get(c, 0) + 1
     out = None
+    owners: dict[str, str] = {}        # column -> dataset, which labels and the break checks read
     for name, df in frames:
-        df = df.rename(columns={c: f"{name}_{c}" for c in df.columns
-                                if seen[c] > 1 and c not in ("geo_id", "year")})
-        on = ["geo_id", "year"] if "year" in df.columns and (out is None or "year" in out.columns) else ["geo_id"]
+        recorded = {c: name for c in df.columns} if name in picks else _time.datasets_of(df)
+        renamed = {c: f"{name}_{c}" for c in df.columns if seen[c] > 1 and c not in ("geo_id", "year", "month")}
+        owners.update({renamed.get(c, c): ds for c, ds in recorded.items()
+                       if c in df.columns and c not in ("geo_id", "year", "month")})
+        df = df.rename(columns=renamed)
+        # the time keys both sides have: an annual table joined to a monthly one repeats across the months
+        on = ["geo_id", *[k for k in ("year", "month") if k in df.columns and (out is None or k in out.columns)]]
         out = df if out is None else out.merge(df, on=on, how="outer")
-    out = out.sort_values([c for c in ("geo_id", "year") if c in out.columns]).reset_index(drop=True)
-    out.attrs[io.SCALE_KEY] = scale
+    out = out.sort_values([c for c in ("geo_id", "year", "month") if c in out.columns]).reset_index(drop=True)
+    out.attrs = {io.SCALE_KEY: scale}
+    if owners:
+        out.attrs[_time.DATASETS_KEY] = owners
     return out
 
 
@@ -357,7 +377,7 @@ def save(df: pd.DataFrame, name: str, scale: str, directory=".", title: str | No
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name):
         raise ValueError("name must be lowercase letters, digits, '-' or '_' (it becomes a file name)")
     variables = variables or {}
-    keys = ["geo_id", "year"] if "year" in df.columns else ["geo_id"]
+    keys = ["geo_id", *_time.keys(df)]
     df = df.drop(columns="geometry", errors="ignore")
     df = df[keys + [c for c in df.columns if c not in keys]].sort_values(keys).reset_index(drop=True)
     sc = get_scale(scale)
@@ -368,6 +388,9 @@ def save(df: pd.DataFrame, name: str, scale: str, directory=".", title: str | No
         fields.append({"name": "year", "title": "Year", "type": "integer", "description": "Year",
                        "geo:role": "time",
                        "constraints": {"required": True}})
+    if "month" in keys:
+        fields.append({"name": "month", "title": "Month", "type": "integer", "description": "Month (1 to 12)",
+                       "geo:role": "time", "constraints": {"required": True, "minimum": 1, "maximum": 12}})
     for col in df.columns[len(keys):]:
         info = variables.get(col, {})
         fields.append({"name": col, "title": info.get("label", col),

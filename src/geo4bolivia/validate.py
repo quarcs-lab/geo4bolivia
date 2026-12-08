@@ -40,6 +40,14 @@ class Report:
         return "\n".join([head, *[f"      - {e}" for e in self.errors]])
 
 
+def _nan_for_none(frame: pd.DataFrame) -> pd.DataFrame:
+    """Missing values of text columns as NaN, so files that read them as None compare equal."""
+    frame = frame.copy()
+    for c in frame.select_dtypes(include="object").columns:
+        frame[c] = frame[c].where(frame[c].notna(), np.nan)
+    return frame
+
+
 def _units() -> pd.DataFrame:
     return pd.read_parquet(store.repo_root() / "geo/units.parquet")
 
@@ -138,9 +146,11 @@ def validate_dataset(dataset: str) -> Report:
     for res in pkg["resources"]:
         sid = res["geo:scale"]
         tag = f"{dataset}[{sid}]"
-        for key, ext in (("geo:path", "csv"), ("geo:parquet", "parquet")):
+        csv_ext = "csv.gz" if res.get("geo:compress") else "csv"
+        for key, ext in (("geo:path", csv_ext), ("geo:parquet", "parquet")):
             want = f"data/{dataset}/{sid}/{dataset}.{ext}"
-            rep.check(res.get(key) == want, f"{tag}: {key} should be {want} (one folder per dataset)")
+            rep.check(res.get(key) == want, f"{tag}: {key} should be {want} (one folder per dataset"
+                      + (", gzipped with geo:compress" if res.get("geo:compress") else "") + ")")
         url = store.raw_url(res["geo:path"], project.config().get("default_ref", "main"))
         rep.check(res.get("path") == url, f"{tag}: resource path should be the public URL {url}")
         csv_path, pq_path = root / res["geo:path"], root / res["geo:parquet"]
@@ -150,7 +160,8 @@ def validate_dataset(dataset: str) -> Report:
         _check_wide(rep, dataset, res, tag)
         _check_stata(rep, dataset, res, tag)
         df = pd.read_parquet(pq_path)
-        csv = pd.read_csv(csv_path, dtype={"geo_id": str})
+        text = {f["name"]: str for f in res["schema"]["fields"] if f.get("type") == "string"}
+        csv = pd.read_csv(csv_path, dtype={"geo_id": str, **text})
         schema = res["schema"]
         names = [f["name"] for f in schema["fields"]]
         rep.check(list(df.columns) == names, f"{tag}: columns {list(df.columns)} != schema {names}")
@@ -158,7 +169,14 @@ def validate_dataset(dataset: str) -> Report:
         if list(df.columns) != names:
             continue
         try:
-            pd.testing.assert_frame_equal(df, csv[names], check_dtype=False, rtol=1e-6)
+            left, right = df, csv[names]
+            strings = [c for c in text if c in df.columns and c != "geo_id"]
+            if strings:                   # text with gaps: compare as plain objects, missing as None
+                left, right = left.copy(), right.copy()
+                for c in strings:
+                    left[c] = left[c].astype(object).where(left[c].notna(), None)
+                    right[c] = right[c].astype(object).where(right[c].notna(), None)
+            pd.testing.assert_frame_equal(left, right, check_dtype=False, rtol=1e-6)
             rep.check(True, "")
         except AssertionError as exc:
             rep.check(False, f"{tag}: CSV and Parquet differ: {str(exc).splitlines()[0]}")
@@ -191,8 +209,23 @@ def validate_dataset(dataset: str) -> Report:
                 as_text = lambda s: s.astype("string").str.removesuffix(".0")   # 57 == "57"
                 rep.check((as_text(joined[f["name"]]) == as_text(joined["_expected"])).fillna(False).all(),
                           f"{tag}: {f['name']} disagrees with geo/units.{ucol} for some geo_id")
-        pk = schema.get("primaryKey", ["geo_id", "year"])
+        pk = metadata.primary_key(res)
         rep.check(not df.duplicated(pk).any(), f"{tag}: duplicate {pk}")
+        if "month" in df.columns:
+            rep.check(df["month"].between(1, 12).all(), f"{tag}: month outside 1-12")
+            rep.check(pk == ["geo_id", "year", "month"], f"{tag}: the primaryKey of monthly data is geo_id, year, month")
+            codes = sorted({int(y) * 12 + int(m) - 1 for y, m in df[["year", "month"]].drop_duplicates().to_numpy()})
+            text_of = lambda k: f"{k // 12}-{k % 12 + 1:02d}"
+            rep.check(res.get("geo:frequency") == "monthly", f"{tag}: monthly data need geo:frequency 'monthly' "
+                      "(rebuild it)")
+            rep.check(res.get("geo:months") == [text_of(codes[0]), text_of(codes[-1])],
+                      f"{tag}: geo:months {res.get('geo:months')} does not match the data (rebuild it)")
+            gaps = [text_of(k) for k in range(codes[0], codes[-1] + 1) if k not in set(codes)]
+            rep.check(list(res.get("geo:months_missing") or []) == gaps,
+                      f"{tag}: geo:months_missing does not match the data (rebuild it)")
+        else:
+            rep.check(res.get("geo:frequency", "annual") == "annual", f"{tag}: geo:frequency says monthly, but the "
+                      "data have no month column")
         known = set(units.loc[units["scale"] == sid, "geo_id"])
         unknown = sorted(set(df["geo_id"]) - known)
         rep.check(not unknown, f"{tag}: geo_id not in geo/units ({sid}): {unknown[:5]}")
@@ -213,7 +246,61 @@ def validate_dataset(dataset: str) -> Report:
                           f"{tag}: {f['name']} geo:reference_years must map stored years to their reference years")
     if "geo:map" in pkg:
         _check_map(rep, dataset, pkg["geo:map"])
+    _check_breaks(rep, dataset, pkg)
+    for res in pkg["resources"]:
+        _check_wide_selection(rep, dataset, pkg, res)
     return rep
+
+
+def _check_breaks(rep: Report, dataset: str, pkg: dict) -> None:
+    """``geo:breaks``: known kinds, two periods for a seam or step, periods for a partial one, and
+    ``fields`` patterns that match some field."""
+    import fnmatch
+
+    from . import _time
+    entries = pkg.get("geo:breaks")
+    if entries is None:
+        return
+    if not rep.check(isinstance(entries, list), "geo:breaks must be a list"):
+        return
+    names = {f["name"] for r in pkg["resources"] for f in r["schema"]["fields"]}
+    for i, b in enumerate(entries):
+        tag = f"geo:breaks[{i}]"
+        if not rep.check(isinstance(b, dict) and b.get("kind") in _time.KINDS,
+                         f"{tag}: kind must be one of {list(_time.KINDS)}"):
+            continue
+        rep.check(bool(b.get("label")), f"{tag}: needs a label")
+        try:
+            if b["kind"] == "partial":
+                rep.check(bool(b.get("periods")) and not b.get("between"),
+                          f"{tag}: a partial break lists its periods (and no between)")
+                for p in b.get("periods", []):
+                    _time.parse(p)
+            else:
+                between = b.get("between")
+                if rep.check(isinstance(between, list) and len(between) == 2,
+                             f"{tag}: between must be [last period before, first period after]"):
+                    a, c = (_time.parse(p) for p in between)
+                    rep.check(float(a) < float(c), f"{tag}: between must be in order")
+        except (TypeError, ValueError) as exc:
+            rep.check(False, f"{tag}: {exc}")
+        for pattern in b.get("fields", []):
+            rep.check(any(fnmatch.fnmatchcase(n, pattern) for n in names), f"{tag}: fields {pattern!r} matches no field")
+
+
+def _check_wide_selection(rep: Report, dataset: str, pkg: dict, res: dict) -> None:
+    """``geo:wide`` names variables of the resource, and the wide table fits in a GeoPackage layer."""
+    from .build.common import GPKG_MAX_FIELDS
+    chosen = res.get("geo:wide", pkg.get("geo:wide"))
+    variables = [f["name"] for f in res["schema"]["fields"] if f.get("geo:role", "variable") == "variable"]
+    if chosen is not None:
+        unknown = [v for v in chosen if v not in variables]
+        rep.check(not unknown, f"{dataset}[{res['geo:scale']}]: geo:wide names {unknown}, not variables of its schema")
+    n_periods = len(metadata.resource_months(res)) or len(metadata.resource_years(res))
+    width = len(chosen if chosen is not None else variables) * n_periods
+    rep.check(width + 12 <= GPKG_MAX_FIELDS,
+              f"{dataset}[{res['geo:scale']}]: the wide table would have about {width} columns, more than a "
+              f"GeoPackage layer holds ({GPKG_MAX_FIELDS}); list fewer variables in geo:wide")
 
 
 def _weight_available(pkg: dict, weight: str, scale: str, names: list[str]) -> bool:
@@ -261,7 +348,7 @@ def _check_wide(rep: Report, dataset: str, res: dict, tag: str) -> None:
             continue
         got = got.sort_values("geo_id").reset_index(drop=True)
         try:
-            pd.testing.assert_frame_equal(table, got, check_dtype=False, rtol=1e-6)
+            pd.testing.assert_frame_equal(_nan_for_none(table), _nan_for_none(got), check_dtype=False, rtol=1e-6)
             rep.check(True, "")
         except AssertionError as exc:
             rep.check(False, f"{tag}: {path} differs from the panel (run the build): {str(exc).splitlines()[0]}")
@@ -317,14 +404,29 @@ def _check_map(rep: Report, dataset: str, spec: dict) -> None:
     if not rep.check(variable in metadata.variables(dataset, res["geo:scale"]),
                      f"geo:map: {variable!r} is not a variable of {dataset}"):
         return
-    df = pd.read_parquet(store.repo_root() / res["geo:parquet"], columns=["year", variable])
-    values = df.loc[df["year"] == year, variable].dropna()
+    monthly = metadata.frequency(res) == "monthly"
+    df = pd.read_parquet(store.repo_root() / res["geo:parquet"],
+                         columns=["year", *(["month"] if monthly else []), variable])
+
+    def rows(period):
+        """The rows of a period: a year, or on monthly data a month (``"2024-12"``)."""
+        if not monthly:
+            return df["year"] == period
+        text = str(period)
+        if not re.fullmatch(r"\d{4}-\d{2}", text):
+            rep.check(False, f"geo:map: {dataset} is monthly, so its periods are months ('2024-12'), not {period!r}")
+            return pd.Series(False, index=df.index)
+        return (df["year"] == int(text[:4])) & (df["month"] == int(text[5:]))
+
+    values = df.loc[rows(year), variable].dropna()
     rep.check(not values.empty, f"geo:map: {variable} has no values in {year}")
     for panel in spec.get("panels", []):
-        rep.check(df.loc[df["year"] == panel, variable].notna().any(), f"geo:map: panel {panel} of {variable} has no values")
+        rep.check(df.loc[rows(panel), variable].notna().any(), f"geo:map: panel {panel} of {variable} has no values")
     if rep.check(spec.get("classify", "log") == "log", "geo:map: classify must be 'log' or absent"):
-        rep.check(spec.get("classify") != "log" or (values > 0).all(),
-                  f"geo:map: {variable} has values <= 0, so it cannot be classified on a log scale")
+        # zeros go into the lowest class of a log map; negative values have no logarithm
+        rep.check(spec.get("classify") != "log" or ((values >= 0).all() and (values > 0).any()),
+                  f"geo:map: {variable} has negative values (or no positive one), so it cannot be classified on "
+                  "a log scale")
 
 
 def validate_layout() -> Report:

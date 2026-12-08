@@ -94,6 +94,10 @@ PROMPTS = {
     "transitions": "16:9. " + RULES + " La Paz at dusk seen from El Alto: the cabins of the Mi Teleférico cable "
     "cars glide along their lines between stations at different heights of the city, a few cabins lit rose and "
     "the others turquoise, the bowl of city lights below and Illimani behind.",
+    "time-breaks": "16:9. " + RULES + " A long-exposure photograph of a straight road across the Bolivian "
+    "Altiplano at night, seen from a low angle: the light trails of passing vehicles run to the horizon, rose in "
+    "the near half and turquoise in the far half, the colour changing abruptly at one point midway, under a deep "
+    "starry sky with the dark outline of Andean volcanoes.",
     "inequality": "16:9. " + RULES + " The bowl of La Paz at night from the rim of El Alto: the city lights are "
     "uneven, a small dense core of bright rose and white lights at the bottom and wide slopes of sparse, dim "
     "turquoise lights climbing the hillsides, under a dark teal sky with Illimani faint in the distance.",

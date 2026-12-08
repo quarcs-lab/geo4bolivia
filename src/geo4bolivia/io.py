@@ -9,7 +9,7 @@ from numbers import Integral
 import geopandas as gpd
 import pandas as pd
 
-from . import metadata, store
+from . import _time, metadata, store
 from .scales import ancestors, check, scales_of
 from .scales import get as get_scale
 
@@ -25,11 +25,13 @@ def datasets(ref: str | None = None) -> pd.DataFrame:
     -------
     pandas.DataFrame
         Columns ``dataset`` (the id to pass to ``geo.load``), ``scale``, ``title``,
-        ``years`` (e.g. ``"2001–2020"`` for an annual panel or ``"2012, 2024"`` for two
-        periods), ``units`` (units with data), ``variables`` (how many), ``first_year``,
-        ``last_year``, ``license``, ``categories`` and the ``csv`` and ``parquet`` paths.
+        ``frequency`` (``annual`` or ``monthly``), ``years`` (e.g. ``"2001–2020"`` for an
+        annual panel, ``"2012, 2024"`` for two periods, ``"1992-04 to 2024-12 (393 months)"``
+        for a monthly one), ``units`` (units with data), ``variables`` (how many),
+        ``first_year``, ``last_year``, ``license``, ``categories`` and the ``csv`` and
+        ``parquet`` paths.
     """
-    columns = ["dataset", "scale", "title", "years", "units", "variables", "first_year", "last_year",
+    columns = ["dataset", "scale", "title", "frequency", "years", "units", "variables", "first_year", "last_year",
                "license", "categories", "csv", "parquet"]
     rows = []
     for ds in metadata.dataset_ids(ref):
@@ -37,7 +39,7 @@ def datasets(ref: str | None = None) -> pd.DataFrame:
         for res in pkg["resources"]:
             first, last = res["geo:period"]
             rows.append({"dataset": ds, "scale": res["geo:scale"], "title": pkg["title"],
-                         "years": metadata.years_text(metadata.resource_years(res)),
+                         "frequency": metadata.frequency(res), "years": metadata.periods_text(res),
                          "units": res.get("geo:units"),
                          "variables": len(metadata.variables(ds, res["geo:scale"], ref)),
                          "first_year": first, "last_year": last,
@@ -61,7 +63,10 @@ def dictionary(dataset: str, scale: str | None = None, ref: str | None = None) -
     dataset
         Dataset id (see ``geo.datasets()``)
     scale
-        The resource's scale (default: the dataset's native scale)
+        The resource's scale (default: the dataset's native scale). A dataset that also
+        publishes values at coarser scales can have fields there that its native scale has
+        not (e.g. a split of a statistic into its parts within and between units):
+        ``scale="department"`` lists them
 
     Returns
     -------
@@ -88,10 +93,46 @@ def _as_years(years) -> list[int]:
     return [int(y) for y in years]
 
 
+def _as_months(months) -> list[int]:
+    values = [months] if isinstance(months, Integral) else list(months)
+    out = [int(m) for m in values]
+    bad = [m for m in out if not 1 <= m <= 12]
+    if bad:
+        raise ValueError(f"months must be between 1 and 12, not {bad}")
+    return out
+
+
+def _period_mask(df: pd.DataFrame, periods, dataset: str) -> pd.Series:
+    """Rows of a monthly table in ``periods``: a month (``"2024-12"``), a list of them, or a
+    ``(first, last)`` range (inclusive; years stand for their first and last month)."""
+    t = _time.decimal(df["year"].astype(float), df["month"].astype(float))
+    if isinstance(periods, tuple) and len(periods) == 2:
+        have = sorted(t.unique())
+        span = _time.window(have, periods[0], periods[1], monthly=True)
+        return t.between(span[0] - 1e-6, span[-1] + 1e-6)
+    values = [periods] if isinstance(periods, str | Integral) else list(periods)
+    wanted = []
+    for v in values:
+        p = _time.parse(v)
+        if isinstance(p, int):
+            raise ValueError(f"periods= takes months ('2024-12'); for whole years use years={p}")
+        wanted.append(p)
+    hit = pd.Series(False, index=df.index)
+    for p in wanted:
+        hit |= (t - p).abs() < 1e-6
+    absent = [_time.label(p, True) for p in wanted if not ((t - p).abs() < 1e-6).any()]
+    if absent and len(absent) == len(wanted):
+        raise ValueError(f"{dataset!r} has no rows for {absent}")
+    if absent:
+        warnings.warn(f"{dataset!r} has no rows for {absent}", stacklevel=3)
+    return hit
+
+
 def load(dataset: str, scale: str | None = None, years=None, variables=None,
          wide: str | bool | None = None, geometry: bool = False, names: bool = False, groups=None,
-         ref: str | None = None):
-    """Load a dataset as a panel: one row per unit (``geo_id``) and year.
+         ref: str | None = None, *, months=None, periods=None):
+    """Load a dataset as a panel: one row per unit (``geo_id``) and year (and ``month``, for
+    monthly data).
 
     Parameters
     ----------
@@ -102,15 +143,16 @@ def load(dataset: str, scale: str | None = None, years=None, variables=None,
     years
         An int, a list of ints, or a ``(first, last)`` range (inclusive)
     variables
-        A variable or list of variables to keep (``geo_id`` and ``year``
+        A variable or list of variables to keep (``geo_id``, ``year`` and ``month``
         are always kept); ``geo.search()`` and ``geo.dictionary()`` list them
     wide
         ``True`` returns the dataset's wide table (``geo.wide_table``): one row per unit,
-        with its name, its province and department, its source keys and area, and every
-        variable once per year (``<variable>_<year>``), as in the published
-        ``<dataset>_wide.gpkg`` and ``.geojson`` files. A variable name returns one row per
-        unit with that variable's years only (``<variable><year>``, without the underscore,
-        as before version 0.9.1)
+        with its name, its province and department, its source keys and area, and the
+        variables of its wide files once per period (``<variable>_<year>``, or
+        ``<variable>_<year>m<month>`` for monthly data, e.g. ``ntl_mean_2024m12``), as in the
+        published ``<dataset>_wide.gpkg`` and ``.geojson`` files. A variable name returns one
+        row per unit with that variable's periods only (``<variable><year>``, without the
+        underscore, as before version 0.9.1)
     geometry
         Attach unit boundaries (and names) and return a GeoDataFrame
     names
@@ -120,15 +162,27 @@ def load(dataset: str, scale: str | None = None, years=None, variables=None,
         ``["department"]`` adds a ``department`` column (implies ``names``)
     ref
         Git branch, tag or commit to read from GitHub (default: local checkout or ``main``)
+    months
+        Monthly data only: a calendar month or a list of them (``12``, ``[6, 7, 8]``),
+        in every year kept
+    periods
+        Monthly data only: a month (``"2024-12"``), a list of months, or a ``(first, last)``
+        range (``("2013-01", "2024-12")``; a year stands for its first or last month)
 
     Notes
     -----
-    Raises ``ValueError`` for unknown variables, and for years that have no rows
-    (listing the years the dataset has).
+    Raises ``ValueError`` for unknown variables, and for periods that have no rows
+    (listing the periods the dataset has). The table records its map and the dataset its
+    columns come from (``attrs``), so the analysis functions find the boundaries, labels and
+    breaks in the series (``geo.breaks``) themselves.
     """
     if wide is True:
-        return wide_table(dataset, scale=scale, years=years, variables=variables, geometry=geometry, ref=ref)
+        return wide_table(dataset, scale=scale, years=years, variables=variables, geometry=geometry, ref=ref,
+                          months=months, periods=periods)
     res = metadata.resource(dataset, scale, ref)
+    monthly = metadata.frequency(res) == "monthly"
+    if (months is not None or periods is not None) and not monthly:
+        raise ValueError(f"{dataset!r} is annual: months= and periods= are for monthly data; use years=")
     df = pd.read_parquet(store.open_binary(res["geo:parquet"], ref))
     if years is not None:
         wanted = _as_years(years)
@@ -140,18 +194,27 @@ def load(dataset: str, scale: str | None = None, years=None, variables=None,
             warnings.warn(f"{dataset!r} has no rows for {absent}; its years are {metadata.years_text(have)}",
                           stacklevel=2)
         df = df[df["year"].isin(wanted)]
+    if months is not None:
+        df = df[df["month"].isin(_as_months(months))]
+        if df.empty:
+            raise ValueError(f"{dataset!r} has no rows for months={months!r}")
+    if periods is not None:
+        df = df[_period_mask(df, periods, dataset)]
+    keys = metadata.primary_key(res)
     if variables is not None:
         wanted = [variables] if isinstance(variables, str) else list(variables)
         unknown = [v for v in wanted if v not in df.columns]
         if unknown:
             raise ValueError(f"{dataset!r} has no variable(s) {unknown}; see geo.dictionary({dataset!r})")
-        keep = ["geo_id", "year", *wanted]
+        keep = [*keys, *wanted]
         df = df[[c for c in df.columns if c in keep]]
     if wide is not None:
         if wide not in df.columns:
             raise ValueError(f"wide={wide!r} is not a column of the loaded data")
-        df = df.pivot(index="geo_id", columns="year", values=wide)
-        df.columns = [f"{wide}{y}" for y in df.columns]
+        times = [k for k in keys if k != "geo_id"]
+        df = df.pivot(index="geo_id", columns=times, values=wide)
+        df.columns = ([f"{wide}{y}m{int(m):02d}" for y, m in df.columns] if monthly
+                      else [f"{wide}{y}" for y in df.columns])
         df = df.reset_index()
     df = df.reset_index(drop=True)
     if names or groups:
@@ -160,15 +223,30 @@ def load(dataset: str, scale: str | None = None, years=None, variables=None,
         shapes = boundaries(res["geo:scale"], ref=ref)[["geo_id", "name", "geometry"]]
         df = shapes.merge(df.drop(columns="name", errors="ignore"), on="geo_id", how="right")
     df.attrs[SCALE_KEY] = res["geo:scale"]
+    _time.record(df, dataset, [c for c in df.columns if c not in ("geo_id", "name", "geometry", "year", "month")])
     return df
 
 
 def wide_columns(dataset: str, scale: str | None = None, ref: str | None = None) -> list[dict]:
-    """The variable columns of a dataset's wide table, in order: each variable of the schema
-    once per year of the resource, ``{"column": "<variable>_<year>", "variable", "year", "field"}``."""
+    """The variable columns of a dataset's wide table, in order: each variable of its wide files
+    (``geo:wide``, default: every variable of the schema) once per period of the resource,
+    ``{"column": "<variable>_<year>", "variable", "year", "field"}``; for monthly data the column
+    is ``<variable>_<year>m<month>`` (``ntl_mean_2024m12``) and the dict also has ``month``."""
     res = metadata.resource(dataset, scale, ref)
-    years = metadata.resource_years(res)
     fields = [f for f in res["schema"]["fields"] if f.get("geo:role", "variable") == "variable"]
+    chosen = metadata.wide_variables(dataset, res["geo:scale"], ref)
+    if chosen is not None:
+        by_name = {f["name"]: f for f in fields}
+        unknown = [v for v in chosen if v not in by_name]
+        if unknown:
+            raise ValueError(f"geo:wide of {dataset!r} names {unknown}, which are not variables of its schema")
+        fields = [by_name[v] for v in chosen]
+    months = metadata.resource_months(res)
+    if months:
+        periods = [(int(m[:4]), int(m[5:])) for m in months]
+        return [{"column": f"{f['name']}_{y}m{mo:02d}", "variable": f["name"], "year": y, "month": mo, "field": f}
+                for f in fields for y, mo in periods]
+    years = metadata.resource_years(res)
     return [{"column": f"{f['name']}_{y}", "variable": f["name"], "year": int(y), "field": f}
             for f in fields for y in years]
 
@@ -180,8 +258,8 @@ def wide_id_columns(scale: str, ref: str | None = None) -> list[str]:
 
 
 def wide_table(dataset: str, scale: str | None = None, years=None, variables=None, geometry: bool = False,
-               ref: str | None = None):
-    """A dataset as one row per unit and one column per variable and year.
+               ref: str | None = None, *, months=None, periods=None):
+    """A dataset as one row per unit and one column per variable and period.
 
     The table of the published ``data/<dataset>/<scale>/<dataset>_wide.gpkg`` and
     ``.geojson`` files, and of ``geo.load(dataset, wide=True)``.
@@ -194,6 +272,10 @@ def wide_table(dataset: str, scale: str | None = None, years=None, variables=Non
         Its scale (default: its native one)
     years, variables
         Keep only these years (an int, a list, or a ``(first, last)`` range) and variables
+        (default: those of the wide files, ``geo:wide``; any variable of the dataset can be asked for)
+    months, periods
+        Monthly data only: keep these calendar months, or these months (``"2024-12"``, a list,
+        or a ``(first, last)`` range), as in ``load``
     geometry
         Attach the unit boundaries (``geo.boundaries``) and return a GeoDataFrame
 
@@ -203,27 +285,47 @@ def wide_table(dataset: str, scale: str | None = None, years=None, variables=Non
         One row per unit of the scale, in ``geo_id`` order: ``geo_id``, ``name``, the ID and
         name of each coarser unit it lies in (e.g. ``province_id``, ``province``,
         ``department_id``, ``department``), the dataset's source keys (e.g. ``mun_id``), its
-        ``area_km2``, then every variable once per year, ``<variable>_<year>``, in the order of
-        the metadata. A variable gets a column for every year of the dataset, empty where it has
-        no values (e.g. a variable measured in the final period only).
+        ``area_km2``, then every variable once per period, ``<variable>_<year>`` (monthly data:
+        ``<variable>_<year>m<month>``), in the order of the metadata. A variable gets a column
+        for every period of the dataset, empty where it has no values (e.g. a variable measured
+        in the final period only).
     """
     res = metadata.resource(dataset, scale, ref)
     sid = res["geo:scale"]
+    monthly = metadata.frequency(res) == "monthly"
+    times = metadata.time_keys(res)
     long = pd.read_parquet(store.open_binary(res["geo:parquet"], ref))
-    if long.duplicated(["geo_id", "year"]).any():
-        raise ValueError(f"{dataset!r} has duplicate unit-years, so it has no wide table")
+    if long.duplicated(["geo_id", *times]).any():
+        raise ValueError(f"{dataset!r} has duplicate unit-periods, so it has no wide table")
     columns = wide_columns(dataset, sid, ref)
+    if variables is not None:
+        wanted = [variables] if isinstance(variables, str) else list(variables)
+        every = {f["name"]: f for f in res["schema"]["fields"] if f.get("geo:role", "variable") == "variable"}
+        unknown = [v for v in wanted if v not in every]
+        if unknown:
+            raise ValueError(f"{dataset!r} has no variable(s) {unknown}; see geo.dictionary({dataset!r})")
+        shown = {c["variable"] for c in columns}
+        if set(wanted) - shown:                   # variables outside the wide files: the same periods
+            template = [c for c in columns if c["variable"] == columns[0]["variable"]] if columns else []
+            extra = [{**t, "column": t["column"].replace(t["variable"], v, 1), "variable": v, "field": every[v]}
+                     for v in wanted if v not in shown for t in template]
+            columns = columns + extra
+        order = {v: i for i, v in enumerate(wanted)}
+        columns = sorted([c for c in columns if c["variable"] in order], key=lambda c: order[c["variable"]])
+    if (months is not None or periods is not None) and not monthly:
+        raise ValueError(f"{dataset!r} is annual: months= and periods= are for monthly data; use years=")
     if years is not None:
         keep = set(_as_years(years))
         columns = [c for c in columns if c["year"] in keep]
-        if not columns:
-            raise ValueError(f"{dataset!r} has no rows for {years!r}")
-    if variables is not None:
-        wanted = [variables] if isinstance(variables, str) else list(variables)
-        unknown = sorted(set(wanted) - {c["variable"] for c in columns})
-        if unknown:
-            raise ValueError(f"{dataset!r} has no variable(s) {unknown}; see geo.dictionary({dataset!r})")
-        columns = [c for c in columns if c["variable"] in wanted]
+    if months is not None:
+        keep = set(_as_months(months))
+        columns = [c for c in columns if c["month"] in keep]
+    if periods is not None:
+        frame = pd.DataFrame({"year": [c["year"] for c in columns], "month": [c["month"] for c in columns]})
+        hit = _period_mask(frame, periods, dataset).to_numpy() if len(frame) else []
+        columns = [c for c, ok in zip(columns, hit, strict=True) if ok]
+    if not columns:
+        raise ValueError(f"{dataset!r} has no rows for the periods asked for")
     unit_table = units(sid, ref=ref).sort_values("geo_id").set_index("geo_id")
     out = pd.DataFrame(index=unit_table.index)
     out["name"] = unit_table["name"]
@@ -234,11 +336,12 @@ def wide_table(dataset: str, scale: str | None = None, years=None, variables=Non
     if keys:
         out = out.join(long.drop_duplicates("geo_id").set_index("geo_id")[keys])
     out["area_km2"] = unit_table["area_km2"]
-    values = {}
-    for c in columns:
-        rows = long.loc[long["year"] == c["year"], ["geo_id", c["variable"]]].set_index("geo_id")[c["variable"]]
-        values[c["column"]] = rows.reindex(out.index)
-    out = pd.concat([out, pd.DataFrame(values, index=out.index)], axis=1).rename_axis("geo_id").reset_index()
+    variables_used = list(dict.fromkeys(c["variable"] for c in columns))
+    wide = long.set_index(["geo_id", *times])[variables_used].unstack(times)
+    wanted_keys = [(c["variable"], c["year"], c["month"]) if monthly else (c["variable"], c["year"]) for c in columns]
+    wide = wide.reindex(columns=pd.MultiIndex.from_tuples(wanted_keys), index=out.index)
+    wide.columns = [c["column"] for c in columns]
+    out = pd.concat([out, wide], axis=1).rename_axis("geo_id").reset_index()
     for c in columns:   # keep each variable's type (an all-empty column of an integer stays nullable)
         kind = c["field"].get("type")
         if kind == "integer":
@@ -249,24 +352,29 @@ def wide_table(dataset: str, scale: str | None = None, years=None, variables=Non
         shapes = boundaries(sid, ref=ref)[["geo_id", "geometry"]]
         out = gpd.GeoDataFrame(out.merge(shapes, on="geo_id", how="left"), geometry="geometry", crs=shapes.crs)
     out.attrs[SCALE_KEY] = sid
+    _time.record(out, dataset, [c["column"] for c in columns])
     return out
 
 
 def wide_dictionary(dataset: str, scale: str | None = None, ref: str | None = None) -> pd.DataFrame:
     """What each variable column of a dataset's wide table holds: ``column``, ``variable``,
-    ``year``, ``label``, ``description``, ``unit``, ``source``, ``aggregation`` and ``reference``
+    ``year`` (and ``month``, for monthly data), ``label``, ``description``, ``unit``, ``source``, ``aggregation`` and ``reference``
     (the actual year behind a stored year, from ``geo:reference_years``; the year itself
     otherwise). The ``variables`` table of the published GeoPackage."""
     rows = []
-    for c in wide_columns(dataset, scale, ref):
+    columns = wide_columns(dataset, scale, ref)
+    monthly = bool(columns) and "month" in columns[0]
+    for c in columns:
         f = c["field"]
+        stored = f"{c['year']}-{c['month']:02d}" if monthly else c["year"]
         rows.append({"column": c["column"], "variable": c["variable"], "year": c["year"],
+                     **({"month": c["month"]} if monthly else {}),
                      "label": f.get("title", ""), "description": f.get("description", ""),
                      "unit": f.get("geo:unit", ""), "source": f.get("geo:source", ""),
                      "aggregation": f.get("geo:aggregation", "none"),
-                     "reference": str((f.get("geo:reference_years") or {}).get(str(c["year"]), c["year"]))})
-    return pd.DataFrame(rows, columns=["column", "variable", "year", "label", "description", "unit", "source",
-                                       "aggregation", "reference"])
+                     "reference": str((f.get("geo:reference_years") or {}).get(str(stored), stored))})
+    return pd.DataFrame(rows, columns=["column", "variable", "year", *(["month"] if monthly else []), "label",
+                                       "description", "unit", "source", "aggregation", "reference"])
 
 
 def add_names(df: pd.DataFrame, groups=None, scale: str | None = None, ref: str | None = None) -> pd.DataFrame:
@@ -299,7 +407,7 @@ def add_names(df: pd.DataFrame, groups=None, scale: str | None = None, ref: str 
             for one in found:
                 own = out["geo_id"].isin(_ids(one, ref)) & out["name"].isna()
                 out.loc[own, "name"] = out.loc[own, "geo_id"].map(units(one, ref=ref).set_index("geo_id")["name"])
-            first = ["geo_id", "name"] + (["year"] if "year" in out.columns else [])
+            first = ["geo_id", "name"] + _time.keys(out)
             return out[first + [c for c in out.columns if c not in first]]
         scale = found[0]
     groups = [groups] if isinstance(groups, str) else list(groups or [])
@@ -311,7 +419,7 @@ def add_names(df: pd.DataFrame, groups=None, scale: str | None = None, ref: str 
             raise ValueError(f"{scale!r} units do not nest in {group!r}; groups must be among {ancestors(scale, ref)}")
         group_names = units(group, ref=ref).set_index("geo_id")["name"]
         out[group] = out["geo_id"].map(unit_table[f"{group}_id"]).map(group_names)
-    first = ["geo_id", "name"] + (["year"] if "year" in out.columns else []) + groups
+    first = ["geo_id", "name"] + _time.keys(out) + groups
     out = out[first + [c for c in out.columns if c not in first]]
     if certain:
         out.attrs[SCALE_KEY] = scale

@@ -22,8 +22,36 @@ _TO_ENGINE = {v: k for k, v in _TO_PUBLIC.items()}
 _LABELS_KEY = "geo_labels"
 
 
+def _with_breaks(result, text: str) -> str:
+    """A reading with the breaks in the series that the result's notes record, and months as months."""
+    from ..._time import BREAK_NOTE, months_in_text
+
+    notes = [n[len(BREAK_NOTE):] for n in (getattr(result, "notes", None) or ()) if str(n).startswith(BREAK_NOTE)]
+    if notes and "**Breaks in the series.**" not in text:
+        text = text.rstrip() + "\n\n**Breaks in the series.** " + " ".join(dict.fromkeys(notes))
+    frames = result._frames() if hasattr(result, "_frames") else {}
+    if any("month" in getattr(f, "columns", ()) for f in frames.values()):
+        text = months_in_text(text)
+    return text
+
+
 class Interpretable:
     """Mixin adding ``interpret`` / ``tidy`` / ``glance`` to result objects."""
+
+    def __init_subclass__(cls, **kwargs):
+        """Every ``interpret`` of a result class adds the breaks in the series its notes record."""
+        super().__init_subclass__(**kwargs)
+        own = cls.__dict__.get("interpret")
+        if own is None or getattr(own, "_with_breaks", False):
+            return
+        import functools
+
+        @functools.wraps(own)
+        def interpret(self, *args, **kwargs):
+            return _with_breaks(self, own(self, *args, **kwargs))
+
+        interpret._with_breaks = True
+        cls.interpret = interpret
 
     def interpret(self, *, lang: str = "en") -> str:
         """A plain-language reading of these results (Markdown)."""
@@ -89,8 +117,15 @@ class Interpretable:
         return self._renamed(_TO_PUBLIC)
 
     def _engine_view(self):
-        """This result with the engine's column names, which the interpretation texts read."""
-        return self._renamed(_TO_ENGINE)
+        """This result with the engine's column names, which the interpretation texts read (monthly
+        tables with decimal years again, as the engine computed them)."""
+        import dataclasses
+
+        from ..._time import to_decimal
+        changes = {name: to_decimal(frame) for name, frame in self._frames().items()
+                   if "month" in frame.columns and "year" in frame.columns}
+        view = dataclasses.replace(self, **changes) if changes else self
+        return view._renamed(_TO_ENGINE)
 
     def __repr__(self) -> str:
         import pandas as pd

@@ -42,6 +42,8 @@ website:
             file: articles/convergence.qmd
           - text: "Transitions and mobility"
             file: articles/transitions.qmd
+          - text: "Time series with breaks and monthly data"
+            file: articles/time-breaks.qmd
           - text: "Regional inequality"
             file: articles/inequality.qmd
           - text: "Regression, panel and spatial models"
@@ -121,13 +123,15 @@ quartodoc:
       desc: >-
         The catalog of datasets, a search across every variable, each dataset's
         documentation, its variable dictionary, the actual years behind each stored
-        year, and how to cite it.
+        year, the breaks in its series, and how to cite it.
       contents:
         - datasets
         - search
         - info
         - dictionary
         - reference_years
+        - breaks
+        - BreakWarning
         - cite
         - labels
         - describe
@@ -147,11 +151,13 @@ quartodoc:
         - config
     - title: Work with panels and scales
       desc: >-
-        The change of each unit between two years, aggregation up the hierarchy with
-        the rule each variable declares, several datasets on one scale, and
+        The change of each unit between two periods, monthly panels as annual ones,
+        aggregation up the hierarchy with the rule each variable declares (or the
+        dataset's published values), several datasets on one scale, and
         area-weighted transfer to units that do not nest.
       contents:
         - change
+        - annual
         - aggregate
         - combine
         - overlay

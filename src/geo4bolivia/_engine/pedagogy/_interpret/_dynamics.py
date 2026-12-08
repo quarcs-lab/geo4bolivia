@@ -197,6 +197,9 @@ def interpret_spatial_markov(result: Any, *, lang: str = "en") -> str:
                 "transition dynamics **differ across neighborhood contexts** — a "
                 "region's mobility is associated with the state of its neighbors."
                 if is_significant(float(p_min))
+                else "only weak evidence that transition dynamics differ across "
+                "neighborhood contexts; at the 5% level the data do not reject identical dynamics."
+                if is_significant(float(p_min), 0.10)
                 else "the data do not reject identical transition dynamics across "
                 "neighborhood contexts."
             )

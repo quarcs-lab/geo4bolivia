@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 import numpy as np
 import pandas as pd
 
-from . import _inputs, project
+from . import _inputs, _time, project
 from ._engine._labels import resolve_label
 from ._engine.pedagogy import Interpretable
 
@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from great_tables import GT
 
 ENTITY, TIME = _inputs.ENTITY, _inputs.TIME
+MONTH = _time.MONTH
 _INTERCEPT = "Intercept"
 _STARS_NOTE = "*** p<0.01, ** p<0.05, * p<0.10"
 _TIDY = ["model", "term", "estimate", "std_error", "statistic", "p_value", "conf_low", "conf_high"]
@@ -164,7 +165,7 @@ def _source(data, variables: list[str], extras: list[str], ref: str | None, *, w
     column. Returns ``(data, groups)``: the data to prepare (a dataset id is loaded here
     when an extra is one of its own columns) and the scales to add as columns.
     """
-    extras = [e for e in _unique(extras) if e not in (ENTITY, TIME)]
+    extras = [e for e in _unique(extras) if e not in (ENTITY, TIME, MONTH)]
     if not extras:
         return data, []
     if isinstance(data, str):
@@ -470,9 +471,13 @@ def regression(data, y: str, x, year=None, *, fixed_effects=None, cluster: str |
     extras = _unique([*[e for fe in effects for e in fe], *([cluster] if cluster else [])])
     source, groups = _source(data, variables, extras, ref, what="fixed_effects / cluster")
     df = _inputs.panel(source, variables, groups=groups, ref=ref)
+    if MONTH in extras:                       # calendar-month effects (seasons) of monthly data
+        if not _inputs.monthly(df):
+            raise ValueError("month effects need monthly data (a table with year and month columns)")
+        df[MONTH] = [_time.split(t)[1] for t in df[TIME]]
 
     notes: list[str] = []
-    years: tuple[int, ...] = ()
+    years: tuple = ()
     if TIME in df.columns:
         complete = df.dropna(subset=variables)
         if _is_all(year):
@@ -486,6 +491,8 @@ def regression(data, y: str, x, year=None, *, fixed_effects=None, cluster: str |
         attrs = dict(df.attrs)
         df = df[df[TIME].isin(years)].reset_index(drop=True)
         df.attrs = attrs
+        if len(years) > 1:
+            notes += _inputs.check_breaks(df, variables, list(years), how="span", what="regression", ref=ref)
     elif year is not None and not _is_all(year):
         raise ValueError("The table has no year column, so year= cannot be used")
     if TIME in extras and TIME not in df.columns:
@@ -685,7 +692,8 @@ def panel_model(data, y: str, x, *, models=("pooled", "between", "fe", "re"), ti
     if TIME not in df.columns:
         raise ValueError("panel_model needs a panel: the table has no year column")
     sample = df.dropna(subset=[y, *xs, TIME])
-    years = tuple(sorted(int(v) for v in sample[TIME].unique()))
+    monthly = _inputs.monthly(df)
+    years = tuple(sorted((float(v) if monthly else int(v)) for v in sample[TIME].unique()))
     if len(years) < 2:
         raise ValueError(f"panel_model needs at least two years; the rows with data for {[y, *xs]} cover {list(years)}")
     if sample.duplicated([ENTITY, TIME]).any():
@@ -710,12 +718,18 @@ def panel_model(data, y: str, x, *, models=("pooled", "between", "fe", "re"), ti
     if repeated < n_units:
         notes.append(f"Units with data in a single year ({n_units - repeated} of {n_units}) do not inform the "
                      "fixed-effects estimates")
-    indexed = sample.assign(**{TIME: sample[TIME].astype(int)}).set_index([ENTITY, TIME])
+    breaks = _inputs.check_breaks(df, [y, *xs], list(years), how="span", what="panel_model", ref=ref)
+    notes += [n for n in breaks if n not in notes]
+    # the periods as integers: years, or months counted from year 0 (consecutive months differ by one)
+    codes = (sample[TIME] * 12).round().astype(int) if monthly else sample[TIME].astype(int)
+    indexed = sample.assign(**{TIME: codes}).set_index([ENTITY, TIME])
     outcome, within_x = indexed[y].astype(float), indexed[xs].astype(float)
     pooled_x = within_x.assign(const=1.0)
     timed_x = pooled_x
     if time_effects:
-        dummies = pd.get_dummies(indexed.index.get_level_values(TIME).astype(str), prefix=TIME, prefix_sep=" = ",
+        shown = indexed.index.get_level_values(TIME)
+        shown = ([f"{c // 12}-{c % 12 + 1:02d}" for c in shown] if monthly else shown.astype(str))
+        dummies = pd.get_dummies(pd.Index(shown), prefix="month" if monthly else TIME, prefix_sep=" = ",
                                  drop_first=True, dtype=float).set_index(indexed.index)
         timed_x = pd.concat([pooled_x, dummies], axis=1)
         if "between" in kinds:

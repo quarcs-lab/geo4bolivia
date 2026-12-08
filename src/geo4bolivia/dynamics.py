@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pandas as pd
 
-from . import _inputs
+from . import _inputs, _time
 from ._engine.pedagogy import Interpretable
 
 if TYPE_CHECKING:
@@ -32,7 +32,7 @@ _REFLINE = {"dash": "dash", "color": "rgba(0,0,0,0.35)", "width": 1}
 
 # --- inputs -----------------------------------------------------------------------------------
 
-def _with_data(df: pd.DataFrame, variable: str, func: str) -> tuple[pd.DataFrame, list[int]]:
+def _with_data(df: pd.DataFrame, variable: str, func: str) -> tuple[pd.DataFrame, list]:
     """The rows of a panel with a value of ``variable``, and their years (at least two)."""
     if TIME not in df.columns:
         raise ValueError(f"{func}() follows units over time: the table needs a {TIME!r} column; "
@@ -41,25 +41,44 @@ def _with_data(df: pd.DataFrame, variable: str, func: str) -> tuple[pd.DataFrame
     rows.attrs = dict(df.attrs)
     have = _inputs.years(rows)
     if len(have) < 2:
-        raise ValueError(f"{func}() needs at least two years of {variable!r}; the data have {have}")
+        shown = [_inputs.label(rows, p) for p in have] if _inputs.monthly(rows) else have
+        raise ValueError(f"{func}() needs at least two {'periods' if _inputs.monthly(rows) else 'years'} of "
+                         f"{variable!r}; the data have {shown}")
     return rows, have
 
 
-def _two_years(have: list[int], first, last) -> tuple[int, int]:
-    """The two years to compare: those asked for (checked), else the first and last with data."""
-    first = have[0] if first is None else int(first)
-    last = have[-1] if last is None else int(last)
-    for year in (first, last):
-        if year not in have:
-            raise ValueError(f"No rows for {year}; the years with data are {have}")
+def _window(rows: pd.DataFrame, have: list, first, last) -> tuple[pd.DataFrame, list]:
+    """The rows and periods from ``first`` to ``last`` (default: all)."""
+    if first is None and last is None:
+        return rows, have
+    span = _time.window(have, first, last, monthly=_inputs.monthly(rows))
+    out = rows[rows[TIME].isin(span)].reset_index(drop=True)
+    out.attrs = dict(rows.attrs)
+    return out, span
+
+
+def _two_years(have: list, first, last, df: pd.DataFrame | None = None) -> tuple:
+    """The two periods to compare: those asked for (checked), else the first and last with data (on
+    monthly data the same calendar month)."""
+    monthly = df is not None and _inputs.monthly(df)
+    first, last, notes = _time.pair(have, first, last, monthly=monthly)
+    if df is not None:
+        for note in notes:
+            _inputs.add_note(df, note)
     if first >= last:
         raise ValueError(f"first must be earlier than last; got first={first} and last={last}")
     return first, last
 
 
+def _shown(df: pd.DataFrame, period):
+    """A period as results show it: the year (an int), or ``"2024-12"`` for a month."""
+    return _time.label(period, True) if _inputs.monthly(df) else period
+
+
 def _in_every_year(rows: pd.DataFrame, have: list[int], notes: list[str], func: str) -> pd.DataFrame:
     """Keep the units observed in every year of ``have`` (a balanced panel), noting how many were left out."""
-    when = f"all {len(have)} years" if len(have) > 2 else " and ".join(str(year) for year in have)
+    when = (f"all {len(have)} {'months' if _inputs.monthly(rows) else 'years'}" if len(have) > 2
+            else " and ".join(_inputs.label(rows, year) for year in have))
     counts = rows.groupby(ENTITY)[TIME].nunique()
     complete = set(counts.index[counts == len(have)])
     if not complete:
@@ -85,7 +104,7 @@ def _finish(result, df: pd.DataFrame, notes: list[str]):
     """An engine result with the package's column names, unit names, integer years and our notes."""
     out = _inputs.finish(result, df)
     changes: dict[str, Any] = {}
-    if TIME in out.df.columns and out.df[TIME].dtype != df[TIME].dtype:
+    if TIME in out.df.columns and out.df[TIME].dtype != df[TIME].dtype and not _inputs.monthly(df):
         changes["df"] = out.df.assign(**{TIME: out.df[TIME].astype(df[TIME].dtype)})
     if notes:
         changes["notes"] = (*notes, *out.notes)
@@ -134,7 +153,7 @@ def _share_heatmap(shares: pd.DataFrame, text, *, hover: str, x_title: str, y_ti
 # --- Markov chains ----------------------------------------------------------------------------
 
 def transitions(data, variable: str, *, k: int = 5, scheme: str = "quantiles", bins=None, per_year: bool = True,
-                relative: bool = False, title: str | None = None, ref: str | None = None):
+                relative: bool = False, first=None, last=None, title: str | None = None, ref: str | None = None):
     """Markov transitions between classes of a variable's distribution: how mobile are the units?
 
     Every unit is assigned to one of ``k`` classes in each year, and all the moves from
@@ -162,6 +181,9 @@ def transitions(data, variable: str, *, k: int = 5, scheme: str = "quantiles", b
         classes are fixed levels
     relative
         Divide the values by each year's mean first
+    first, last
+        The first and last period to use (default: all); years, or months
+        (``"2024-12"``) on monthly data, where the steps are from month to month
     title
         The figure title
 
@@ -178,6 +200,8 @@ def transitions(data, variable: str, *, k: int = 5, scheme: str = "quantiles", b
     from ._engine.distribution_dynamics import analyze_markov_transitions
     func, notes = "transitions", []
     rows, have = _with_data(_inputs.panel(data, variable, ref=ref), variable, func)
+    rows, have = _window(rows, have, first, last)
+    _inputs.check_breaks(rows, variable, have, how="span", what=func, ref=ref)
     df = _in_every_year(rows, have, notes, func)
     if relative:
         _positive_means(df, variable, func)
@@ -186,7 +210,7 @@ def transitions(data, variable: str, *, k: int = 5, scheme: str = "quantiles", b
 
 
 def spatial_transitions(data, variable: str, *, w=None, k: int = 5, m: int | None = None, per_year: bool = False,
-                        relative: bool = True, title: str | None = None,
+                        relative: bool = True, first=None, last=None, title: str | None = None,
                         map: str | None = None, gdf=None, ref: str | None = None):
     """Spatial Markov transitions: does a unit's mobility depend on where its neighbours stand?
 
@@ -213,6 +237,9 @@ def spatial_transitions(data, variable: str, *, w=None, k: int = 5, m: int | Non
     relative
         Divide the values by each year's mean first (default), so that classes
         are levels relative to the average unit; needs positive means
+    first, last
+        The first and last period to use (default: all); years, or months
+        (``"2024-12"``) on monthly data
     title
         The figure title
     map
@@ -235,7 +262,9 @@ def spatial_transitions(data, variable: str, *, w=None, k: int = 5, m: int | Non
     """
     from ._engine.distribution_dynamics import analyze_spatial_markov
     func, notes = "spatial_transitions", []
-    rows, _ = _with_data(_inputs.panel(data, variable, gdf=gdf, scale=map, ref=ref), variable, func)
+    rows, have = _with_data(_inputs.panel(data, variable, gdf=gdf, scale=map, ref=ref), variable, func)
+    rows, have = _window(rows, have, first, last)
+    _inputs.check_breaks(rows, variable, have, how="span", what=func, ref=ref)
     df, geo, w = _inputs.spatial(rows, variable, year="all", gdf=gdf, scale=map, w=w, ref=ref)
     left_out = rows[ENTITY].nunique() - len(geo)
     if left_out:
@@ -353,16 +382,19 @@ def lisa_transitions(data, variable: str, first=None, last=None, *, w=None, perm
 
     func, notes = "lisa_transitions", []
     rows, have = _with_data(_inputs.panel(data, variable, gdf=gdf, scale=map, ref=ref), variable, func)
-    first, last = _two_years(have, first, last)
-    rows = rows[rows[TIME].isin([first, last])]
+    p0, p1 = _two_years(have, first, last, rows)
+    notes += _time.check_breaks(rows, variable, [p0, p1], monthly=_inputs.monthly(rows), what=func, ref=ref)
+    notes += list(rows.attrs.get(_inputs._NOTES_KEY, []))
+    rows = rows[rows[TIME].isin([p0, p1])]
     df, geo, w = _inputs.spatial(rows, variable, year="all", gdf=gdf, scale=map, w=w, ref=ref)
+    first, last = _shown(df, p0), _shown(df, p1)
     left_out = rows[ENTITY].nunique() - len(geo)
     if left_out:
         notes.append(f"{func}: kept the {len(geo)} units with data in {first} and {last} and boundaries "
                      f"({left_out} left out)")
-    runs = {year: dependence.explore_lisa_cluster_map(df, variable, gdf=geo, w=w, period=year,
-                                                      permutations=permutations, seed=seed, alpha=alpha, tiles=None)
-            for year in (first, last)}
+    runs = {shown: dependence.explore_lisa_cluster_map(df, variable, gdf=geo, w=w, period=year,
+                                                       permutations=permutations, seed=seed, alpha=alpha, tiles=None)
+            for shown, year in ((first, p0), (last, p1))}
     notes.extend(n for n in dict.fromkeys(n for run in runs.values() for n in run.notes))
 
     col_first, col_last = f"cluster_{first}", f"cluster_{last}"
@@ -556,8 +588,9 @@ def rank_mobility(data, variable: str, first=None, last=None, *, k: int = 5, top
     variable
         The numeric column to rank
     first, last
-        The two years to compare (default: the first and last with data);
-        only the units with a value in both are ranked
+        The two periods to compare (default: the first and last with data; on monthly
+        data the same calendar month, ``"2024-12"``); only the units with a value in both
+        are ranked
     k
         Number of quantile groups of the transition matrix (``Q1``: the lowest values)
     top
@@ -593,7 +626,12 @@ def rank_mobility(data, variable: str, first=None, last=None, *, k: int = 5, top
     func, notes = "rank_mobility", []
     panel = _inputs.panel(data, variable, ref=ref)
     rows, have = _with_data(panel, variable, func)
-    first, last = _two_years(have, first, last)
+    p0, p1 = _two_years(have, first, last, rows)
+    notes += _time.check_breaks(rows, variable, [p0, p1], monthly=_inputs.monthly(rows), what=func, ref=ref)
+    notes += list(rows.attrs.get(_inputs._NOTES_KEY, []))
+    first, last = _shown(rows, p0), _shown(rows, p1)
+    if _inputs.monthly(rows):
+        rows = rows[rows[TIME].isin([p0, p1])].assign(**{TIME: rows[TIME].map({p0: first, p1: last})})
     k, top = int(k), int(top)
     if k < 2:
         raise ValueError(f"{func}(): k={k} needs to be at least 2")

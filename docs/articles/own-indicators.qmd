@@ -83,7 +83,7 @@ linked
 
 ### Link by code
 
-Codes do not have this problem. Official statistics carry the municipality code of the National Statistics Institute (INE), and `key=` names the column of `geo.units()` to match: `"mun_id"` for the code as a number, `"ine_code"` for the code as text with its leading zero (`"020101"`).
+Codes do not have this problem. Official statistics carry the municipality code of the National Statistics Institute (INE), and `key=` names the column of `geo.units()` to match: `"mun_id"` for the code as a number, `"ine_code"` for the code as text with its leading zero (`"020101"`). INE renumbered seven municipalities for the census of 2024, so the codes of that census, which NTL4Bolivia uses, are kept apart as `"mun_id_2024"` and `"ine_code_2024"`. Name the list your codes come from: given text codes that fit both lists equally well, `geo.link()` asks rather than guesses.
 
 ```{python}
 by_code = pd.DataFrame({"codigo": [10101, 20105, 20101, 50501, 71005],
@@ -197,20 +197,25 @@ The two means answer different questions. In La Paz the average municipality is 
 
 ### Rates and logs: aggregate the totals
 
-Some variables cannot be aggregated as they are. Night-time lights are published as the logarithm of lights per person (`ln_NTLpc`), whose rule in the metadata is `none`: the mean of the municipal logarithms is not the logarithm of the department's lights per person. The way through is to go back to totals, add them up, and build the ratio again.
+Some variables cannot be aggregated as they are. The night-time lights of `ntl_viirs` include the logarithm of the mean light over a municipality's land (`ln_ntl_mean`), whose rule in the metadata is `none`: the mean of the municipal logarithms is not the logarithm of the department's mean light. The way through is to go back to totals, add them up, and build the ratio again. The mean light is the total light (`ntl_sum`) over the number of land pixels (`n_px`), and both totals have the rule `sum`.
 
 ```{python}
-lights = geo.combine(["ntl", "pop"], scale="map339", years=2020)
-lights = lights.dropna(subset=["ln_NTLpc"])
-lights["ntl"] = np.exp(lights["ln_NTLpc"]) * lights["pop"]       # total lights
+lights = geo.load("ntl_viirs", variables=["ntl_sum", "n_px"], years=2024)
+dep = geo.aggregate(lights, to="department", variables=["ntl_sum", "n_px"],
+                    published=False)          # computed from the municipalities
+dep["ln_ntl_mean"] = np.log(dep["ntl_sum"] / dep["n_px"])
 
-dep = geo.aggregate(lights, to="department", rules={"ntl": "sum", "pop": "sum"},
-                    variables=["ntl", "pop"])
-dep["ln_NTLpc"] = np.log(dep["ntl"] / dep["pop"])
-geo.add_names(dep)[["geo_id", "name", "ln_NTLpc", "n_units", "coverage"]].round(2)
+pub = geo.load("ntl_viirs", scale="department", variables="ln_ntl_mean",
+               years=2024)                    # NTL4Bolivia's department values
+dep = geo.add_names(dep).merge(pub, on=["geo_id", "year"],
+                               suffixes=("", "_published"))
+cols = ["name", "ln_ntl_mean", "ln_ntl_mean_published", "n_units", "coverage"]
+dep[cols].round(3)
 ```
 
-Both datasets are on the municipal map of 2015, `map339`, so they are combined on it. `coverage` is below 1 in three departments: lights exist for the 339 municipalities of that map, but some have no value in 2020 (the `dropna` line removes them, so that their population is not counted without their lights). A department total built from part of its municipalities should be reported with that share.
+This dataset also publishes its own department values, computed from the pixels of each department, and `geo.load(..., scale="department")` reads them. `geo.aggregate()` returns those values by itself when it is given the dataset's own municipal values; `published=False` makes it compute from the municipalities by the rules instead, as it always does for your own variables. The two columns agree, because each pixel belongs to the one municipality that contains its centre and the departments are unions of municipalities.
+
+`coverage` is 1 in every department, because the totals have a value in every municipality. The logarithm does not: it is missing in the four municipalities with no light in 2024, and a total rebuilt from it would leave their land out. A department value built from part of its municipalities should be reported with that share.
 
 ## 5. Units that do not nest
 

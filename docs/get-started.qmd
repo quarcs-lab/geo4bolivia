@@ -40,10 +40,10 @@ The default install covers loading, maps and the core analyses. A few methods ne
 
 ## 1. Find the data
 
-`geo.datasets()` is the catalog: one row per dataset, with its years and the number of units that have data.
+`geo.datasets()` is the catalog: one row per dataset and scale, with its years and the number of units that have data. Most datasets are published on one municipal map; the night-time lights also have their own department and country values, so they take three rows.
 
 ```{python}
-geo.datasets()[["dataset", "title", "years", "units", "variables"]].head(6)
+geo.datasets()[["dataset", "scale", "title", "years", "units", "variables"]].head(6)
 ```
 
 You do not need to know where a variable lives. `geo.search()` looks through the names, labels and descriptions of every variable of every dataset:
@@ -160,18 +160,18 @@ round(geo.moran(ids, "index_sdg", w=w6).moran_i, 3)
 
 ### Two municipal maps
 
-The observatory has two municipal maps, named after their number of units: `map343`, SDSN Bolivia's map of 2025, which the SDG Atlas uses, and `map339`, the map of 2015 on which population, night-time lights and the satellite embeddings were computed. `geo.scales()` lists them with the coarser scales:
+The observatory has two municipal maps, named after their number of units: `map343`, SDSN Bolivia's map of 2025, which the SDG Atlas uses, and `map339`, the map of 2015 on which population and the satellite embeddings were computed. The night-time lights are on `map343`. `geo.scales()` lists the maps with the coarser scales:
 
 ```{python}
 geo.scales()[["label", "parent", "status"]]
 ```
 
-A municipality has the same geo ID on both maps, so the ID alone does not say which polygons to draw or which neighbours to use. A dataset knows its map, and so does the table `geo.load()` returns: `geo.lisa("sdg01", "sdg1_2_mpi", 2024)` runs on `map343` by itself, and `geo.moran("ntl", "ln_NTLpc", 2020)` on `map339`. A table you build by merging datasets loses that record; if its units are on both maps, name the one to use with `map=`:
+A municipality has the same geo ID on both maps, so the ID alone does not say which polygons to draw or which neighbours to use. A dataset knows its map, and so does the table `geo.load()` returns: `geo.lisa("sdg01", "sdg1_2_mpi", 2024)` runs on `map343` by itself, and `geo.moran("pop", "ln_pop_density", 2020)` on `map339`. A table you build by merging datasets loses that record; if its units are on both maps, name the one to use with `map=`:
 
 ```{python}
-lights = geo.load("ntl", variables="ln_t400NTLpc", years=2012)
-both = ids.merge(lights, on=["geo_id", "year"])         # a merge forgets the map
-geo.moran(both, "ln_t400NTLpc", map="map339").w_spec
+dens = geo.load("pop", variables="ln_pop_density", years=2012)
+both = ids.merge(dens, on=["geo_id", "year"])           # a merge forgets the map
+geo.moran(both, "ln_pop_density", map="map339").w_spec
 ```
 
 The functions are not tied to the observatory's data. Any table with a `geo_id` column works, and `gdf=` supplies boundaries for units the package does not know. To bring a table of your own onto the observatory's units, see [Building your own indicators](articles/own-indicators.qmd).

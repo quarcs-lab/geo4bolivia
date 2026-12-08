@@ -14,6 +14,11 @@ Every column has a label (the metadata's ``title``, at most 80 characters) and n
 dataset has a label (its title) and notes (``notes _dta``: description, how to cite, license,
 links, caveats). The file opens declared as a panel (``xtset unit_id year``).
 
+Monthly data (a ``month`` column) also get ``ym``, the month as a Stata date (``%tm``), and the
+panel is ``xtset unit_id ym``. A resource with ``geo:compress`` is published zipped
+(``<dataset>.dta.zip``, one member, ``<dataset>.dta``; ``unzipfile`` in Stata); its zip entry is
+dated ``geo:updated``, so rebuilding unchanged data writes the same bytes.
+
 pandas writes the data, labels and value labels; Stata's notes and panel settings are
 *characteristics*, which pandas leaves empty, so ``_Writer`` writes that section of the file and
 ``characteristics()`` reads it back (format 118: each ``<ch>`` holds a 4-byte length, a 129-byte
@@ -24,6 +29,7 @@ from __future__ import annotations
 
 import re
 import struct
+import zipfile
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
@@ -41,9 +47,14 @@ LABEL_CHARS = 80
 PANEL = "unit_id"
 
 
-def stata_path(dataset: str, scale: str) -> str:
-    """Where a dataset's Stata file goes: next to its panel, ``data/<dataset>/<scale>/<dataset>.dta``."""
-    return f"data/{dataset}/{scale}/{dataset}.dta"
+def stata_path(dataset: str, scale: str, ref: str | None = None) -> str:
+    """Where a dataset's Stata file goes: next to its panel, ``data/<dataset>/<scale>/<dataset>.dta``
+    (``.dta.zip`` for a resource with ``geo:compress``)."""
+    try:
+        zipped = bool(metadata.resource(dataset, scale, ref).get("geo:compress"))
+    except KeyError:      # a dataset that is not registered yet
+        zipped = False
+    return f"data/{dataset}/{scale}/{dataset}.dta" + (".zip" if zipped else "")
 
 
 def _short(text: str, n: int = LABEL_CHARS) -> str:
@@ -124,9 +135,16 @@ def contents(dataset: str, scale: str | None = None, ref: str | None = None) -> 
 
     keys = [f["name"] for f in res["schema"]["fields"] if f.get("geo:role") == "source_key"]
     variables = [f["name"] for f in res["schema"]["fields"] if f.get("geo:role", "variable") == "variable"]
-    df = long[["geo_id", "year", *keys, *variables]].merge(ids, on="geo_id", how="left", validate="many_to_one")
-    order = [PANEL, "geo_id", "year", "name", *group_cols, *keys, "area_km2", *variables]
-    df = df[order].sort_values([PANEL, "year"]).reset_index(drop=True)
+    monthly = metadata.frequency(res) == "monthly"
+    times = ["year", "month"] if monthly else ["year"]
+    df = long[["geo_id", *times, *keys, *variables]].merge(ids, on="geo_id", how="left", validate="many_to_one")
+    if monthly:          # the month as a Stata date: months since January 1960, displayed as %tm
+        df.insert(df.columns.get_loc("month") + 1, "ym",
+                  pd.to_datetime({"year": df["year"], "month": df["month"], "day": 1}))
+        times = [*times, "ym"]
+    tvar = "ym" if monthly else "year"
+    order = [PANEL, "geo_id", *times, "name", *group_cols, *keys, "area_km2", *variables]
+    df = df[order].sort_values([PANEL, tvar]).reset_index(drop=True)
     for col in df.columns:   # types Stata takes: nullable integers with gaps become floats (missing: .)
         s = df[col]
         if isinstance(s.dtype, pd.StringDtype) or s.dtype == object:
@@ -136,24 +154,32 @@ def contents(dataset: str, scale: str | None = None, ref: str | None = None) -> 
             df[col] = s.astype("int32") if fits else s.astype("float64")
         elif pd.api.types.is_bool_dtype(s.dtype):
             df[col] = s.astype("float64")
+        elif pd.api.types.is_datetime64_any_dtype(s.dtype):
+            continue
         else:
             df[col] = s.astype("float64")
     df[PANEL] = df[PANEL].astype("int32")
     df["year"] = df["year"].astype("int32")
+    if monthly:
+        df["month"] = df["month"].astype("int32")
 
     labels.update({
         PANEL: _short(f"Panel unit: {word.lower()} 1 to {len(ids)}, labelled with its name"),
         "name": _short(f"{word} name"),
         "area_km2": "Area (km²)",
     })
+    if monthly:
+        labels["ym"] = "Month (Stata monthly date, %tm)"
+        notes["ym"] = ["The month as a Stata date (months since 1960m1, displayed as %tm, e.g. 2024m12); the time "
+                       "variable of xtset unit_id ym. year and month hold the same month as two numbers."]
     notes[PANEL] = [f"A number for each {word.lower()} of the map {sid} (1 to {len(ids)}, in geo ID order), labelled "
                     f"with its name{' and ' + _scale_word(coarsest).lower() if coarsest else ''}; the panel variable of "
-                    "xtset unit_id year. geo_id is the same unit as text, the key shared with every other file "
+                    f"xtset unit_id {tvar}. geo_id is the same unit as text, the key shared with every other file "
                     "of the observatory."]
     notes["name"] = [f"Name of the {word.lower()}."]
     notes["area_km2"] = [f"Area of the {word.lower()} in km², measured on its boundary in the project's equal-area "
                          "projection."]
-    for name in ["geo_id", "year", *keys, *variables]:
+    for name in ["geo_id", *[t for t in times if t != "ym"], *keys, *variables]:
         f = fields.get(name, {})
         labels[name] = _short(f.get("title") or name)
         texts = [_plain(f.get("description", ""))]
@@ -173,7 +199,7 @@ def contents(dataset: str, scale: str | None = None, ref: str | None = None) -> 
     cfg = project.config()
     repo, website = cfg["repository"], cfg.get("website", "")
     folder = f"https://github.com/{repo}/tree/{cfg.get('default_ref', 'main')}/data/{dataset}"
-    years = metadata.years_text(long["year"])
+    years = metadata.periods_text(res) if monthly else metadata.years_text(long["year"])
     cites = metadata.citations(pkg)
     lic = "; ".join(f"{x.get('title') or x.get('name') or 'unnamed license'}" + (f" ({x['path']})" if x.get("path") else "")
                     for x in pkg.get("licenses", []))
@@ -183,9 +209,9 @@ def contents(dataset: str, scale: str | None = None, ref: str | None = None) -> 
                for s in pkg.get("sources", []) if s.get("geo:license")]
     dataset_notes = [
         f"{pkg['title']}. {_plain(pkg['description'])}",
-        f"One row per {word.lower()} and year: {df['geo_id'].nunique()} units "
-        f"({get_scale(sid).label[len(word):].strip(' ()') or sid}), years {years}, {len(df):,} rows. "
-        "Declared as a panel: xtset unit_id year.",
+        f"One row per {word.lower()} and {'month' if monthly else 'year'}: {df['geo_id'].nunique()} units "
+        f"({get_scale(sid).label[len(word):].strip(' ()') or sid}), {'months' if monthly else 'years'} {years}, "
+        f"{len(df):,} rows. Declared as a panel: xtset unit_id {tvar}.",
         f"Variable names are those of the observatory's CSV, Parquet and wide files and of the Python package "
         f"{project.PACKAGE}. Each label is a short name; notes <variable> shows how the variable was built, its "
         "unit, source, aggregation and reference years.",
@@ -196,11 +222,12 @@ def contents(dataset: str, scale: str | None = None, ref: str | None = None) -> 
         f"Generated by {project.PACKAGE} from data/{dataset}/datapackage.json"
         + (f", updated {pkg['geo:updated']}" if pkg.get("geo:updated") else "") + ".",
     ]
-    chars = _notes("_dta", dataset_notes) + panel_settings()
+    chars = _notes("_dta", dataset_notes) + panel_settings(time=tvar)
     for col in df.columns:
         chars += _notes(col, notes.get(col, []))
     return {"data": df, "data_label": _short(pkg["title"]), "variable_labels": {c: labels[c] for c in df.columns},
             "value_labels": value_labels, "characteristics": chars,
+            "convert_dates": {"ym": "tm"} if monthly else {},
             "time_stamp": datetime.fromisoformat(str(pkg.get("geo:updated") or "2000-01-01")[:10])}
 
 
@@ -222,19 +249,38 @@ class _Writer(StataWriterUTF8):
 
 
 def write(dataset: str, scale: str, path: str | Path, ref: str | None = None) -> dict:
-    """Write the dataset's Stata file; returns its ``contents``."""
+    """Write the dataset's Stata file (zipped when ``path`` ends in ``.zip``); returns its ``contents``."""
     c = contents(dataset, scale, ref)
-    writer = _Writer(path, c["data"], write_index=False, byteorder="<", version=VERSION,
+    path = Path(path)
+    zipped = path.suffix == ".zip"
+    target = BytesIO() if zipped else path
+    writer = _Writer(target, c["data"], write_index=False, byteorder="<", version=VERSION,
                      data_label=c["data_label"], variable_labels=c["variable_labels"],
                      value_labels=c["value_labels"], time_stamp=c["time_stamp"],
-                     characteristics=c["characteristics"])
+                     convert_dates=c["convert_dates"] or None, characteristics=c["characteristics"])
     writer.write_file()
+    if zipped:                       # one member, dated like the data, so the bytes repeat
+        stamp = c["time_stamp"]
+        info = zipfile.ZipInfo(path.name[: -len(".zip")], date_time=(stamp.year, stamp.month, stamp.day, 0, 0, 0))
+        info.compress_type = zipfile.ZIP_DEFLATED
+        info.external_attr = 0o644 << 16
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr(info, target.getvalue(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
     return c
+
+
+def _bytes(path: str | Path) -> bytes:
+    """The bytes of a ``.dta`` file, or of the one file inside a ``.dta.zip``."""
+    path = Path(path)
+    if path.suffix == ".zip":
+        with zipfile.ZipFile(path) as z:
+            return z.read(z.namelist()[0])
+    return path.read_bytes()
 
 
 def characteristics(path: str | Path) -> list[tuple[str, str, str]]:
     """The characteristics of a format-118 ``.dta`` file: ``(variable, name, text)``, in file order."""
-    raw = Path(path).read_bytes()
+    raw = _bytes(path)
     order = "<" if re.search(rb"<byteorder>LSF</byteorder>", raw[:200]) else ">"
     start = raw.index(b"<characteristics>") + len(b"<characteristics>")
     out, pos = [], start
@@ -251,8 +297,9 @@ def characteristics(path: str | Path) -> list[tuple[str, str, str]]:
 
 
 def read(path: str | Path) -> dict:
-    """What a Stata file holds, in the shape of ``contents``."""
-    with StataReader(path, convert_categoricals=False) as r:
+    """What a Stata file holds, in the shape of ``contents`` (a ``.dta`` or a ``.dta.zip``)."""
+    source = BytesIO(_bytes(path)) if Path(path).suffix == ".zip" else path
+    with StataReader(source, convert_categoricals=False) as r:
         data = r.read()
         return {"data": data, "data_label": r.data_label, "variable_labels": r.variable_labels(),
                 "value_labels": r.value_labels(), "characteristics": characteristics(path)}

@@ -6,8 +6,8 @@ authors:
   - family-names: Mendez
     given-names: Carlos
     affiliation: "Nagoya University"
-version: 0.9.4
-date-released: 2026-12-01
+version: 0.10.0
+date-released: 2026-12-08
 url: "https://quarcs-lab.github.io/geo4bolivia/"
 repository-code: "https://github.com/quarcs-lab/geo4bolivia"
 license: MIT

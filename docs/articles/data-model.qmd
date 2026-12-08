@@ -78,10 +78,11 @@ The same row shows the **source keys**: the codes other sources use for this uni
 
 | Column | Code of |
 | --- | --- |
-| `ine_code` | Bolivia's National Statistics Institute (INE), as text with leading zeros (`020101`) |
+| `ine_code` | Bolivia's National Statistics Institute (INE), as text with leading zeros (`020101`), in the list the SDG Atlas 2026 uses |
 | `mun_id` | the same INE code as a number (`20101`), as many tables store it |
+| `ine_code_2024`, `mun_id_2024` | INE's codes of the 2024 census, which NTL4Bolivia uses; seven municipalities differ from `ine_code` (below) |
 | `gid` | GADM 4.1 (`BOL.4.17.4_2`) |
-| `asdf_id` | the polygon of the DS4Bolivia repository on which `pop`, `ntl` and the embeddings were computed; in `map343`, empty for the 10 units whose territory changed (section 3) |
+| `asdf_id` | the polygon of the DS4Bolivia repository on which `pop` and the embeddings were computed; in `map343`, empty for the 10 units whose territory changed (section 3) |
 | `name_ds4bolivia`, `name_gadm` | older spellings of the name |
 
 ::: {.callout-warning}
@@ -94,6 +95,15 @@ geo.units("department")[["geo_id", "name", "ine_code", "gid"]]
 ```
 
 La Paz is `BO-04` here and `02` for INE; the province Murillo is `BO-04-17` here and `0201` for INE. The numbers are not always consecutive either: the provinces of La Paz run from `BO-04-02` to `BO-04-21`, because GADM skips number 1. Treat a geo ID as a label that nests, and take the official codes from `ine_code`.
+
+INE also renumbered seven municipalities, in Omasuyos (La Paz) and Ñuflo de Chávez (Santa Cruz), between the code list of the SDG Atlas 2026 and the census of 2024. Both lists are kept, `ine_code` and `ine_code_2024`, and the same code can name different municipalities in them:
+
+```{python}
+renumbered = units[units["ine_code"] != units["ine_code_2024"]]
+renumbered[["geo_id", "name", "ine_code", "ine_code_2024"]]
+```
+
+`020203` is Chua Cocani in the Atlas's list and Huarina in the census's. Tell `geo.link()` which list a table's codes come from (`key="ine_code"` or `key="ine_code_2024"`, `"mun_id"` or `"mun_id_2024"` for codes stored as numbers); given text codes that match both lists equally well, it asks rather than guesses.
 
 Why not use names? Because they repeat:
 
@@ -130,9 +140,9 @@ geo.crosswalk("map343", "department").head(3)
 
 ### Two municipal maps
 
-`map343` is SDSN Bolivia's municipal map of 2025: 343 municipalities and indigenous autonomies, the units of the SDG Atlas 2026. They are lightly simplified (about 100 m), and provinces, departments and the country are exact unions of the municipalities, so the scales nest without gaps or overlaps. The map states no open license and is used and shared with SDSN Bolivia's permission; credit it as *SDSN Bolivia (2025). Límites Municipales Bolivia 2025 [Archivo shapefile]. https://sdsnbolivia.org/datos-espaciales/*.
+`map343` is SDSN Bolivia's municipal map of 2025: 343 municipalities and indigenous autonomies, the units of the SDG Atlas 2026. They are lightly simplified (about 100 m), and provinces, departments and the country are exact unions of the municipalities, so the scales nest without gaps or overlaps. SDSN Bolivia licenses the map under CC BY 4.0; credit it as *SDSN Bolivia (2025). Límites Municipales Bolivia 2025 [Archivo shapefile]. https://sdsnbolivia.org/datos-espaciales/*.
 
-Municipalities are created over time, and the IDs are built to survive that. The previous map, of 2015, had 339 municipalities; it is published too, as `map339` (GeoBolivia's map, through geoBoundaries, public domain), because `pop`, `ntl` and the satellite embeddings were computed on its polygons. All 339 municipalities kept their geo IDs in the 2025 map, and the four units created since were numbered after the last municipality of their province (one of them, TIOC-Territorio Indígena Multiétnico, is alone in a new province, `BO-03-09`). An ID therefore names the same municipality on both maps. What changed is the territory of the six municipalities that gave land to the new units. In `map343`, these ten units are the ones without an `asdf_id`:
+Municipalities are created over time, and the IDs are built to survive that. The previous map, of 2015, had 339 municipalities; it is published too, as `map339` (GeoBolivia's map, through geoBoundaries, public domain), because `pop` and the satellite embeddings were computed on its polygons. All 339 municipalities kept their geo IDs in the 2025 map, and the four units created since were numbered after the last municipality of their province (one of them, TIOC-Territorio Indígena Multiétnico, is alone in a new province, `BO-03-09`). An ID therefore names the same municipality on both maps. What changed is the territory of the six municipalities that gave land to the new units. In `map343`, these ten units are the ones without an `asdf_id`:
 
 ```{python}
 changed = units[units["asdf_id"].isna()]
@@ -182,7 +192,9 @@ The arguments of `load` select and decorate the panel; they do not change its sh
 | Argument | Effect |
 | --- | --- |
 | `years=` | one year (`2024`), a list (`[2012, 2024]`) or an inclusive range as a tuple (`(2015, 2020)`) |
-| `variables=` | one variable or a list; `geo_id` and `year` are always kept |
+| `months=`, `periods=` | monthly datasets only: calendar months in every year (`12`), or months (`"2024-12"`, a range `("2013-12", "2024-12")`) |
+| `variables=` | one variable or a list; `geo_id`, `year` (and `month`) are always kept |
+| `scale=` | another scale the dataset is published at, e.g. `"department"` (below) |
 | `names=True` | adds the unit's `name` |
 | `groups=[...]` | adds the names of the coarser units each unit lies in, e.g. a `department` column |
 | `wide=` | **changes the shape**: one row per unit, one column per year of the variable given |
@@ -198,7 +210,7 @@ geo.load("pop", wide="pop").iloc[:3, :5]
 ```
 
 ```{python}
-gdf = geo.load("ntl", years=2020, geometry=True)
+gdf = geo.load("ntl_viirs", years=2024, geometry=True)
 print(type(gdf).__name__, gdf.shape)
 ```
 
@@ -211,14 +223,14 @@ except ValueError as error:
     print(error)
 ```
 
-Two features of the catalog above need explaining.
+Four features of the catalog above need explaining.
 
 **Two periods stored as 2012 and 2024.** The SDG Atlas measures each indicator twice, near the census of 2012 and near the census of 2024, from sources of different years. Its datasets (`sdg` and one per goal, `sdg01` to `sdg17`, with none for goals 12 and 14) store the two periods at the *nominal* years 2012 and 2024, so that every variable can be compared between them. The actual years are in the metadata (next section).
 
-**Two maps.** The `scale` column says which map a dataset is on: the SDG Atlas on `map343`; `pop`, `ntl` and `emb`, computed on the polygons of the 2015 map, on `map339`, with all its 339 municipalities and none of the four created since. `geo.load()` records the map in the table it returns, and the analysis functions read it from there, so a loaded panel needs nothing more. A table you build by merging datasets loses that record (pandas does not keep it through a merge); if its units are on both maps, a spatial function then asks which one with `map=`:
+**Two maps.** The `scale` column says which map a dataset is on: the SDG Atlas and the night-time lights on `map343`; `pop` and `emb`, computed on the polygons of the 2015 map, on `map339`, with all its 339 municipalities and none of the four created since. `geo.load()` records the map in the table it returns, and the analysis functions read it from there, so a loaded panel needs nothing more. A table you build by merging datasets loses that record (pandas does not keep it through a merge); if its units are on both maps, a spatial function then asks which one with `map=`:
 
 ```{python}
-df = geo.load("ntl", years=2020)
+df = geo.load("pop", years=2020)
 print(df.attrs["geo:scale"])
 mixed = geo.load("sdg", variables="index_sdg", years=2024).merge(
     geo.load("pop", variables="pop", years=2020).drop(columns="year"), on="geo_id")
@@ -230,6 +242,21 @@ geo.moran(mixed, "pop", map="map339").w_spec
 ```
 
 The analysis functions work on the units with data: a spatial function builds the neighbour relations among them and reports their number and map in the result's `w_spec`.
+
+**Values published at coarser scales.** The night-time lights datasets appear three times in the catalog, at `map343`, `department` and `country`. NTL4Bolivia computes its statistics for each department and for Bolivia from the pixels themselves, so these values are exact, and they include statistics that no rule can aggregate from the municipalities, such as inequality indices. `scale=` loads them:
+
+```{python}
+geo.load("ntl_viirs", scale="department", variables="ntl_mean", years=2024).head(3)
+```
+
+**Monthly datasets.** `ntl_viirs_m` and `ntl_viirs_m_rh` have one row per unit and month, with a `month` column next to `year`, and the catalog gives their span in months. `months=` keeps calendar months in every year, `periods=` a month or a range of months, and `geo.annual()` turns a monthly panel into an annual one, with the number of months behind each value in `n_months`:
+
+```{python}
+monthly = geo.load("ntl_viirs_m", variables="ntl_mean",
+                   periods=("2023-01", "2024-12"))
+print(monthly.shape, list(monthly.columns))
+geo.annual(monthly).head(3)
+```
 
 ## 5. The metadata
 
@@ -258,9 +285,17 @@ geo.dictionary("sdg")[cols]
 | `sum` | counts and totals | `population`, `pop` |
 | `weighted_mean:<field>` | rates and averages, weighted by another variable | every SDG indicator and index, weighted by census `population` |
 | `mean`, `min`, `max` | unweighted summaries | to be used with care |
-| `none` | values that cannot be aggregated without more data | logarithms (`ln_NTLpc`), rankings (`rank_sdg`), densities |
+| `none` | values that cannot be aggregated without more data | logarithms (`ln_ntl_mean`), rankings (`rank_sdg`), densities |
 
 The SDG indicators are weighted by the census population of the same period, which the package loads from the dataset `sdg` by itself. The department values it produces approximate, but are not, the Atlas's own department figures.
+
+Where a dataset publishes its own values at the coarser scale (section 4), `geo.aggregate()` takes them instead, when it is given the dataset's own municipal values: they are exact, and they exist even for variables with the rule `none`. The result says which variables it took as published; `published=False` computes every value by the rules.
+
+```{python}
+lights = geo.load("ntl_viirs", variables=["ntl_mean", "ln_ntl_mean"], years=2024)
+dep = geo.aggregate(lights, to="department")
+dep.attrs["geo:published"]
+```
 
 **Reference years.** `geo.reference_years()` gives the actual years behind each stored year. In the hunger goal, for example, the nutrition indicators come from the health surveys of 2008 and 2023, and the agricultural ones are three-year averages:
 
@@ -268,19 +303,27 @@ The SDG indicators are weighted by the census population of the same period, whi
 geo.reference_years("sdg02").drop_duplicates("reference")
 ```
 
+**Breaks in the series.** A long series can change its source along the way. The metadata record where (`geo:breaks`), and `geo.breaks()` lists them: a `seam` where the satellite changes, a `step` where an input changes within a source, and `partial` periods with fewer months.
+
+```{python}
+geo.breaks("ntl_viirs")[["kind", "between", "periods", "label"]]
+```
+
+The functions that compare periods (`geo.change()`, `geo.map(change=True)`, `geo.trend()`, the convergence and transition functions) raise a `geo.BreakWarning` when the periods they compare cross a break, and their `.interpret()` says so. [Time series with breaks and monthly data](time-breaks.qmd) shows how to work with them.
+
 **Labels.** `geo.labels()` returns the labels as a dictionary, for the `labels=` argument of Plotly Express. The package's own figures use them without being asked.
 
 ```{python}
-geo.labels("ntl")
+geo.labels("pop")
 ```
 
 **Documentation and licenses.** `geo.info()` gathers what a dataset is: description, coverage, actual years, the license of the published files, the sources with their own licenses, the citation and notes on its use.
 
 ```{python}
-print(geo.info("ntl"))
+print(geo.info("ntl_viirs"))
 ```
 
-Two levels of license appear. The published files are under CC BY 4.0. Each *source* keeps its own terms: the SDG Atlas 2026 and SDSN Bolivia's municipal map of 2025 are licensed by SDSN Bolivia under CC BY 4.0, as `geo.info("sdg")` reports.
+Two levels of license appear. The published files are under CC BY 4.0. Each *source* keeps its own terms: here they range from CC BY 4.0 (NTL4Bolivia, the light data of Cheng et al., WorldPop and SDSN Bolivia's municipal map of 2025) to the terms of service of Google Earth Engine, where the statistics were computed.
 
 **Citation.** `geo.cite()` says how to cite a dataset, in APA: its original sources first (here the Atlas), then the observatory, which processes and maintains the data, then the other sources (here the municipal map). `style="bibtex"` gives the observatory's BibTeX entry, with the list as comments:
 
@@ -300,8 +343,9 @@ The package does not carry the data. It reads the files of the data repository w
 | Inside a clone of the data repository, or with `GEO4BOLIVIA_DATA_DIR` pointing to one | the local files, with no download |
 
 ```python
-geo.load("ntl")                    # the current data (branch main)
-geo.load("ntl", ref="v0.5.0")      # the data as they were at a release tag
+geo.load("sdg")                    # the current data (branch main)
+geo.load("sdg", ref="v0.9.2")      # the data as they were at a release tag
+geo.load("ntl", ref="v0.9.2")      # a dataset retired since, at its last tag
 ```
 
 `geo.config()` shows the settings in use, among them the repository and the default branch:
@@ -317,17 +361,19 @@ Because the data are plain files with stable paths, any tool can read them. Ther
 
 | Path | Contents |
 | --- | --- |
-| `data/<dataset>/<scale>/<dataset>.csv` and `.parquet` | the panel of a dataset, in its folder, under its map (`data/sdg/map343/sdg.csv`, `data/ntl/map339/ntl.csv`) |
+| `data/<dataset>/<scale>/<dataset>.csv` and `.parquet` | the panel of a dataset, in its folder, under its scale (`data/sdg/map343/sdg.csv`, `data/ntl_viirs/department/ntl_viirs.csv`) |
 | `data/<dataset>/<scale>/<dataset>_wide.gpkg` and `.geojson` | the same data wide and ready to map: one row per unit, a column per variable and year, with boundaries (below) |
 | `data/<dataset>/<scale>/<dataset>.dta` | the panel for Stata 14 and later: names, value-labelled codes, a label and notes for every variable, declared as a panel (`xtset unit_id year`) |
 | `geo/units.csv`, `geo/boundaries/<scale>.geojson`, `geo/crosswalks/<from>__<to>.csv` | the geography |
 | `data/<dataset>/datapackage.json`, `data/<dataset>/README.md` | the metadata, and the documentation generated from it (GitHub shows it when the folder is opened) |
 
-**Wide files.** Next to each panel, `<dataset>_wide.gpkg` and `<dataset>_wide.geojson` hold the same data with one row per unit: its `geo_id`, `name`, the province and department it lies in, the dataset's source keys and `area_km2`, then every variable once per year, `<variable>_<year>`. A variable gets a column for every year of the dataset, empty where it has no values. The GeoPackage carries the analysis boundaries and a second table, `variables`, that describes every column (label, description, unit, source and the actual reference year); the GeoJSON carries lighter boundaries for web maps. Any GIS opens them, and geopandas reads them by URL: `gpd.read_file(BASE + "data/sdg01/map343/sdg01_wide.gpkg", layer="sdg01")`. With the package, `geo.load(dataset, wide=True)` returns the same table:
+**Wide files.** Next to each panel, `<dataset>_wide.gpkg` and `<dataset>_wide.geojson` hold the same data with one row per unit: its `geo_id`, `name`, the province and department it lies in, the dataset's source keys and `area_km2`, then every variable once per year, `<variable>_<year>`. A variable gets a column for every year of the dataset, empty where it has no values. The GeoPackage carries the analysis boundaries and a second table, `variables`, that describes every column (label, description, unit, source and the actual reference year); the GeoJSON carries lighter boundaries for web maps. Monthly data have a column per month, `<variable>_<year>m<month>` (`ntl_mean_2024m12`). A dataset with many variables names the ones its wide files carry in its metadata (`geo:wide`): those of the night-time lights hold the headline statistics and their logs (`ntl_mean`, `ntl_pw`, `ln_ntl_mean`, `ln_ntl_pw`), while the long files carry every variable. Any GIS opens them, and geopandas reads them by URL: `gpd.read_file(BASE + "data/sdg01/map343/sdg01_wide.gpkg", layer="sdg01")`. With the package, `geo.load(dataset, wide=True)` returns the same table (`variables=` picks others):
 
 ```{python}
 geo.load("sdg01", wide=True).iloc[:3, :12]
 ```
+
+**Compressed files.** The largest panels, the monthly lights at `map343`, are published compressed: the CSV as `.csv.gz`, which pandas reads as it is, and the Stata file as `.dta.zip`, to unzip first. In the monthly Stata files the month is a Stata date, `ym` (`%tm`), and the panel is declared as `xtset unit_id ym`.
 
 The two ways of loading the same panel, side by side:
 
@@ -339,8 +385,8 @@ The two ways of loading the same panel, side by side:
 !pip install -q geo4bolivia
 import geo4bolivia as geo
 
-ntl = geo.load("ntl", groups=["department"])       # panel + names
-gdf = geo.load("ntl", years=2020, geometry=True)   # + boundaries
+pop = geo.load("pop", groups=["department"])       # panel + names
+gdf = geo.load("pop", years=2020, geometry=True)   # + boundaries
 ```
 
 ## Plain URLs
@@ -351,13 +397,14 @@ import geopandas as gpd
 
 BASE = "https://raw.githubusercontent.com/quarcs-lab/gdo4bolivia/main/"
 
-ntl = pd.read_csv(BASE + "data/ntl/map339/ntl.csv") # geo_id, year, variables
-units = pd.read_csv(BASE + "geo/units.csv", dtype={"ine_code": str})
-units = units[units["scale"] == "map339"]          # ntl's map: one row per unit
-ntl = ntl.merge(units[["geo_id", "name", "department_id"]], on="geo_id")
+pop = pd.read_csv(BASE + "data/pop/map339/pop.csv") # geo_id, year, variables
+codes = {"ine_code": str, "ine_code_2024": str}    # keep the leading zeros
+units = pd.read_csv(BASE + "geo/units.csv", dtype=codes)
+units = units[units["scale"] == "map339"]          # pop's map: one row per unit
+pop = pop.merge(units[["geo_id", "name", "department_id"]], on="geo_id")
 
 shapes = gpd.read_file(BASE + "geo/boundaries/map339.geojson")
-gdf = shapes.merge(ntl[ntl["year"] == 2020], on="geo_id")
+gdf = shapes.merge(pop[pop["year"] == 2020], on="geo_id")
 ```
 
 :::
@@ -368,8 +415,9 @@ Replace `main` in the URL with a release tag for a frozen version. What the pack
 
 - A **geo ID** identifies each unit and nests by prefix (`BO-04-17-04` lies in `BO-04-17`, in `BO-04`, in `BO`). It follows GADM's numbering, not INE's; the INE codes are columns of `geo.units()`.
 - Five scales are active (country, department, province and two municipal maps, `map343` and `map339`); `geo.scales()`, `geo.ancestors()` and `geo.scale_of()` describe the hierarchy.
-- `map343` is SDSN Bolivia's map of 2025 (the SDG data); `map339` is the map of 2015 (`pop`, `ntl`, the embeddings). The maps share their geo IDs, each dataset records its map, and `map=` names it where a table does not. Salt flats and lakes are holes in both.
-- Every dataset is a **panel** with one row per `geo_id` and `year`. The SDG datasets store two periods at the nominal years 2012 and 2024.
+- `map343` is SDSN Bolivia's map of 2025 (the SDG data, the night-time lights); `map339` is the map of 2015 (`pop`, the embeddings). The maps share their geo IDs, each dataset records its map, and `map=` names it where a table does not. Salt flats and lakes are holes in both. INE's codes come in two lists, `ine_code` and `ine_code_2024`.
+- Every dataset is a **panel** with one row per `geo_id` and `year` (and `month`, for monthly data). The SDG datasets store two periods at the nominal years 2012 and 2024. The night-time lights also publish exact department and country values, which `geo.aggregate()` takes by default.
+- Long series record their breaks (`geo.breaks()`), and the functions that compare periods warn when they cross one.
 - The **metadata** give each variable its label, unit, aggregation rule and reference years, and each dataset its sources, licenses and citation: `geo.dictionary()`, `geo.reference_years()`, `geo.labels()`, `geo.info()`, `geo.cite()`.
 - The data are read from GitHub by default, from a tag with `ref=`, from a local clone, or with plain URLs and no package.
 

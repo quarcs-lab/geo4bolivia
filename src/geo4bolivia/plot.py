@@ -10,7 +10,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-from . import io, project
+from . import _time, io, project
 from ._engine._basemap import credit
 
 SCHEMES = {"fisherjenks": "fisher_jenks", "quantiles": "quantiles", "equalinterval": "equal_interval"}
@@ -65,24 +65,47 @@ def _with_shapes(df: pd.DataFrame, scale: str | None, simplify: float | str | No
     return gdf
 
 
-def _pick_years(df: pd.DataFrame, variable: str, year, change: bool = False) -> list[int]:
-    """The years to map, checked against the years with data: those asked for, else the last one
-    (for a change: two years, by default the first and the last)."""
+def _pick_years(df: pd.DataFrame, variable: str, year, change: bool = False) -> list:
+    """The periods to map, checked against the periods with data: those asked for, else the last one
+    (for a change: two periods, by default the first and the last; on monthly data the same
+    calendar month). Monthly tables come with decimal years (``_time.to_decimal``)."""
     if "year" not in df.columns:
         raise ValueError("The table has no year column, so it cannot be mapped in several years or as a change")
-    have = sorted(int(y) for y in df.loc[df[variable].notna(), "year"].dropna().unique())
+    monthly = _time.is_monthly(df)
+    have = _time.periods(df, variable)
     if len(have) < 1 + change:
-        raise ValueError(f"A change needs two years with data for {variable!r}; the table has {have}" if change
+        raise ValueError(f"A change needs two {'months' if monthly else 'years'} with data for {variable!r}; the "
+                         f"table has {[_time.label(t, True) for t in have] if monthly else have}" if change
                          else f"No rows with data for {variable!r}")
+    if change:
+        if year is None:
+            first, last, _ = _time.pair(have, monthly=monthly)
+            return [first, last]
+        if not isinstance(year, list | tuple | np.ndarray) or len(year) != 2:
+            raise ValueError(f"change=True compares two years: give year=[first, last] or leave it out, not {year!r}")
+        first, last, _ = _time.pair(have, year[0], year[1], monthly=monthly)
+        return sorted([first, last])
     if year is None:
-        return [have[0], have[-1]] if change else [have[-1]]
-    wanted = list(dict.fromkeys(int(y) for y in year)) if isinstance(year, list | tuple | np.ndarray) else [int(year)]
-    missing = [y for y in wanted if y not in have]
-    if missing:
-        raise ValueError(f"No rows for {missing}; the years with data are {have}")
-    if change and len(wanted) != 2:
-        raise ValueError(f"change=True compares two years: give year=[first, last] or leave it out, not {year!r}")
-    return sorted(wanted) if change else wanted
+        return [have[-1]]
+    wanted = list(year) if isinstance(year, list | tuple | np.ndarray) else [year]
+    if not monthly:
+        wanted = list(dict.fromkeys(int(y) for y in wanted))
+        missing = [y for y in wanted if y not in have]
+        if missing:
+            raise ValueError(f"No rows for {missing}; the years with data are {have}")
+        return wanted
+    return list(dict.fromkeys(_time.resolve(y, have, monthly)[0] for y in wanted))
+
+
+def _break_caption(df: pd.DataFrame, variable: str, periods: list, ref) -> str | None:
+    """A one-line caption when the periods shown side by side cross a break in the series (and the warning)."""
+    if len(periods) < 2:
+        return None
+    notes = _time.check_breaks(df, variable, [min(periods), max(periods)], monthly=_time.is_monthly(df),
+                               what="map()", ref=ref, stacklevel=4)
+    if not notes:
+        return None
+    return "Break in the series: " + notes[0][len(_time.BREAK_NOTE):].split(": ")[0]
 
 
 def _limits(values: np.ndarray, scheme: str | None, k: int, bins, zero: bool) -> list[float]:
@@ -265,7 +288,8 @@ def map(data, variable: str, year=None, map: str | None = None, title: str | Non
         The year to map (default: the last year with data), or a list of years
         (``[2012, 2024]``): one map per year, side by side, in the same classes or on the
         same colour range, computed over all the years shown, so the maps can be
-        compared. Ignored for tables without a ``year`` column
+        compared. On monthly data, months (``"2024-12"``; a year stands for its last
+        month with data). Ignored for tables without a ``year`` column
     map
         The map (scale) the units are drawn on, e.g. one of the project's municipal maps
         (default: the data's own map; needed only for a table whose units are on several
@@ -290,8 +314,10 @@ def map(data, variable: str, year=None, map: str | None = None, title: str | Non
         ``scheme``; values below the first or above the last limit get a class of their own
     change
         Map the change of the variable (last minus first year, as ``geo.change``
-        computes it) between the first and last year with data, or between the two years
-        given in ``year``, on a diverging scale centred at zero. With a ``scheme``, the
+        computes it) between the first and last year with data (on monthly data: the
+        same calendar month), or between the two periods given in ``year``, on a
+        diverging scale centred at zero. Maps that compare periods across a break in the
+        series (``geo.breaks``) say so below the map, and warn. With a ``scheme``, the
         classes split at zero: they are computed within the falls and within the rises
     **kwargs
         For the continuous map of one year, passed to
@@ -319,6 +345,12 @@ def map(data, variable: str, year=None, map: str | None = None, title: str | Non
         raise ValueError(f"No column {variable!r} to map")
     drawn = isinstance(df, gpd.GeoDataFrame) and "geometry" in df.columns
     scale = map if drawn else io.table_scale(df, map, ref)      # the boundaries to draw the units on
+    monthly = _time.has_months(df)
+    if monthly:                                             # months as decimal years, labelled "Dec 2024"
+        attrs = dict(df.attrs)
+        df = _time.to_decimal(df)
+        df.attrs.update({k: v for k, v in attrs.items() if k not in df.attrs})
+    show = (lambda t: _time.long_label(t, True)) if monthly else str
     classed = scheme is not None or bins is not None
     if isinstance(year, list | tuple | np.ndarray) and len(year) == 1 and not change:
         year = year[0]
@@ -327,7 +359,10 @@ def map(data, variable: str, year=None, map: str | None = None, title: str | Non
     if not (classed or several or change):                  # one year on a continuous scale: Plotly Express
         if "year" in df.columns:
             if year is None:
-                year = int(df.loc[df[variable].notna(), "year"].max())
+                year = df.loc[df[variable].notna(), "year"].max()
+                year = float(year) if monthly else int(year)
+            elif monthly:
+                year = _pick_years(df, variable, year)[0]
             df = df[df["year"] == year]
             if df.empty:
                 raise ValueError(f"No rows for {year}")
@@ -335,7 +370,7 @@ def map(data, variable: str, year=None, map: str | None = None, title: str | Non
         label = _label(gdf, variable, ref)
         center, zoom = _view(gdf)
         options = {"center": center, "zoom": zoom, "hover_name": "name", "labels": {variable: label},
-                   "title": title or (f"{label}, {year}" if year is not None else label)}
+                   "title": title or (f"{label}, {show(year)}" if year is not None else label)}
         options.update(kwargs)
         return credit(px.choropleth_map(gdf, geojson=gdf.geometry, locations=gdf.index, color=variable, **options))
 
@@ -343,32 +378,46 @@ def map(data, variable: str, year=None, map: str | None = None, title: str | Non
         raise TypeError(f"Column {variable!r} must be numeric to map it in classes, in several years or as a change")
     label = _label(df, variable, ref)
     column, legend, hover = variable, label, [(variable, label)]
+    caption = None
     if change:
+        import warnings
+
         from .panel import change as _change
         first, last = _pick_years(df, variable, year, change=True)
-        table = _change(df, variable, first=first, last=last)
+        caption = _break_caption(df, variable, [first, last], ref)
+        source = _time.from_decimal(df) if monthly else df
+        with warnings.catch_warnings():                     # the caption and its warning say it once
+            warnings.simplefilter("ignore", _time.BreakWarning)
+            table = _change(source, variable, first=_time.label(first, monthly), last=_time.label(last, monthly))
         if isinstance(df, gpd.GeoDataFrame) and "geometry" in df.columns:
             table = df[["geo_id", "geometry"]].drop_duplicates("geo_id").merge(table, on="geo_id")
         column, legend = f"{variable}_change", "Change"
-        hover = [(f"{variable}_{first}", str(first)), (f"{variable}_{last}", str(last)), (column, legend)]
+        s0, s1 = _time.suffix(first, monthly), _time.suffix(last, monthly)
+        hover = [(f"{variable}_{s0}", show(first)), (f"{variable}_{s1}", show(last)), (column, legend)]
         panels = [(None, _with_shapes(table[table[column].notna()], scale, simplify, ref))]
-        title = title or f"{label}: change from {first} to {last}"
+        title = title or f"{label}: change from {show(first)} to {show(last)}"
     elif several:
         years = _pick_years(df, variable, year)
+        caption = _break_caption(df, variable, years, ref)
         gdf = _with_shapes(df[df["year"].isin(years) & df[variable].notna()], scale, simplify, ref)
-        panels = [(str(y), gdf[gdf["year"] == y]) for y in years]
+        panels = [(show(y), gdf[gdf["year"] == y]) for y in years]
         title = title or label
     else:
         year = _pick_years(df, variable, year)[0] if "year" in df.columns else None
         if year is not None:
             df = df[df["year"] == year]
         panels = [(None, _with_shapes(df[df[variable].notna()], scale, simplify, ref))]
-        title = title or (f"{label}, {year}" if year is not None else label)
+        title = title or (f"{label}, {show(year)}" if year is not None else label)
     if any(part.empty for _, part in panels):
         raise ValueError(f"No units with data for {variable!r} to map")
     edges = None
     if classed:
         edges = _limits(np.concatenate([part[column].to_numpy(dtype=float) for _, part in panels]), scheme, k, bins,
                         zero=change)
-    return credit(_draw(panels, column, legend=legend, title=title, edges=edges, diverging=change, hover=hover,
-                        options=kwargs))
+    fig = _draw(panels, column, legend=legend, title=title, edges=edges, diverging=change, hover=hover,
+                options=kwargs)
+    if caption:
+        fig.add_annotation(text=caption, x=0, y=-0.02, xref="paper", yref="paper", xanchor="left", yanchor="top",
+                           showarrow=False, font={"size": 11})
+        fig.update_layout(margin={"b": 40})
+    return credit(fig)

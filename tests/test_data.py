@@ -75,8 +75,9 @@ def test_areas_add_up_to_the_country():
 @pytest.mark.parametrize("dataset", DATASETS)
 def test_every_dataset_loads_as_a_panel(dataset):
     df = geo.load(dataset)
-    assert list(df.columns[:2]) == ["geo_id", "year"]
-    assert not df.duplicated(["geo_id", "year"]).any()
+    keys = metadata.primary_key(metadata.resource(dataset))
+    assert list(df.columns[:len(keys)]) == keys and keys[:2] == ["geo_id", "year"]
+    assert not df.duplicated(keys).any()
     assert set(geo.dictionary(dataset)["variable"]) == set(df.columns)
     first = int(df["year"].min())
     one = geo.load(dataset, years=first, geometry=True)
@@ -94,7 +95,7 @@ def test_sum_variables_keep_their_totals_up_the_hierarchy(dataset):
         pytest.skip("no sum variables or no coarser scale")
     df = geo.load(dataset, variables=sums)
     for target in targets:
-        up = geo.aggregate(df, to=target, dataset=dataset)
+        up = geo.aggregate(df, to=target, dataset=dataset, published=False)   # the rules, not published values
         assert up[sums].sum().to_numpy() == pytest.approx(df[sums].sum().to_numpy())
 
 
@@ -470,8 +471,12 @@ def test_wide_table_has_a_row_per_unit_and_a_column_per_variable_and_year(datase
     from geo4bolivia import io
     res = metadata.resource(dataset)
     wide = io.wide_table(dataset)
-    years = metadata.resource_years(res)
-    columns = [f"{v}_{y}" for v in metadata.variables(dataset) for y in years]
+    if metadata.frequency(res) == "monthly":
+        periods = [f"{p[:4]}m{p[5:]}" for p in metadata.resource_months(res)]
+    else:
+        periods = metadata.resource_years(res)
+    chosen = metadata.wide_variables(dataset) or metadata.variables(dataset)   # geo:wide, else every variable
+    columns = [f"{v}_{p}" for v in chosen for p in periods]
     assert len(wide) == len(geo.units(res["geo:scale"])) and wide["geo_id"].is_unique
     assert list(wide.columns[:2]) == ["geo_id", "name"] and list(wide.columns[-len(columns):]) == columns
     described = io.wide_dictionary(dataset)
@@ -505,8 +510,10 @@ def test_stata_contents_are_a_labelled_documented_panel(dataset):
     panel = pd.read_parquet(store.open_binary(res["geo:parquet"]))
     variables = metadata.variables(dataset)
     groups = io.wide_id_columns(res["geo:scale"])
-    assert len(df) == len(panel) and not df.duplicated(["geo_id", "year"]).any()
-    assert list(df.columns[:4]) == ["unit_id", "geo_id", "year", "name"]
+    monthly = metadata.frequency(res) == "monthly"
+    times = ["year", "month", "ym"] if monthly else ["year"]
+    assert len(df) == len(panel) and not df.duplicated(["geo_id", *times]).any()
+    assert list(df.columns[:3 + len(times)]) == ["unit_id", "geo_id", *times, "name"]
     assert list(df.columns[-len(variables):]) == variables
     assert all(f"{g}_code" in df.columns and f"{g}_code" in c["value_labels"] for g in groups)
     n = len(geo.units(res["geo:scale"]))
@@ -514,7 +521,7 @@ def test_stata_contents_are_a_labelled_documented_panel(dataset):
     labels = c["variable_labels"]
     assert set(labels) == set(df.columns) and all(0 < len(v) <= 80 for v in labels.values())
     chars = {(v, k): t for v, k, t in c["characteristics"]}
-    assert chars[("_dta", "_TSpanel")] == "unit_id" and chars[("_dta", "_TStvar")] == "year"
+    assert chars[("_dta", "_TSpanel")] == "unit_id" and chars[("_dta", "_TStvar")] == ("ym" if monthly else "year")
     assert int(chars[("_dta", "note0")]) >= 5
     for v in variables:
         assert int(chars[(v, "note0")]) >= 1 and chars[(v, "note1")]

@@ -126,27 +126,32 @@ def _require_positive(df: pd.DataFrame, variable: str, hint: str = "") -> None:
     bad = df[df[variable] <= 0]
     if len(bad):
         names = bad[NAME] if NAME in bad.columns else bad[ENTITY]
-        where = ", ".join(f"{n} in {y}" for n, y in list(zip(names, bad[TIME], strict=True))[:3])
+        where = ", ".join(f"{n} in {_inputs.label(df, y)}" for n, y in list(zip(names, bad[TIME], strict=True))[:3])
         raise ValueError(f"Theil's index needs strictly positive values, but {variable!r} has {len(bad)} "
                          f"value(s) <= 0 (e.g. {where}){hint}")
 
 
-def _window(df: pd.DataFrame, variable: str, first, last) -> pd.DataFrame:
-    """The rows from ``first`` to ``last`` (both checked against the years with data)."""
+def _window(df: pd.DataFrame, variable: str, first, last, ref: str | None = None) -> pd.DataFrame:
+    """The rows from ``first`` to ``last`` (both checked against the periods with data)."""
+    from . import _time
     have = _inputs.years(df, variable)
     if not have:
         raise ValueError(f"No rows with data for {variable!r}")
-    lo = _inputs.pick_year(df, variable, first) if first is not None else have[0]
-    hi = _inputs.pick_year(df, variable, last) if last is not None else have[-1]
-    if lo > hi:
-        raise ValueError(f"first ({lo}) must not be after last ({hi})")
-    kept = [y for y in have if lo <= y <= hi]
+    monthly = _inputs.monthly(df)
+    for bound in (first, last):
+        if bound is not None and not monthly:
+            _inputs.pick_year(df, variable, bound)            # an annual bound must be a year with data
+    if first is not None and last is not None and _time.parse(first) > _time.parse(last):
+        raise ValueError(f"first ({first}) must not be after last ({last})")
+    kept = _time.window(have, first, last, monthly=monthly)
     if len(kept) < 2:
-        asked = "" if first is None and last is None else f" from {lo} to {hi}"
-        raise ValueError(f"inequality compares years, so it needs at least two with data for {variable!r}; "
-                         f"the table has {kept}{asked}" + (f" (years with data: {have})" if asked else ""))
+        asked = "" if first is None and last is None else f" from {first} to {last}"
+        raise ValueError(f"inequality compares periods, so it needs at least two with data for {variable!r}; "
+                         f"the table has {_time.span_text(kept, monthly)}{asked}"
+                         + (f" (periods with data: {_time.span_text(have, monthly)})" if asked else ""))
     out = df[df[TIME].isin(kept)].reset_index(drop=True)
     out.attrs = dict(df.attrs)
+    _inputs.check_breaks(out, variable, kept, how="span", what="inequality", ref=ref)
     return out
 
 
@@ -289,7 +294,7 @@ def inequality(data, variable: str, *, measures=("gini", "theil"), first=None, l
     measures = tuple(str(m).lower() for m in _inputs.as_list(measures))
     df = _inputs.panel(data, variable, gdf=gdf, scale=map, ref=ref)
     _require_years(df, "inequality")
-    df = _window(df, variable, first, last)
+    df = _window(df, variable, first, last, ref)
     if "theil" in measures:
         _require_positive(df, variable, hint='; use measures=("gini", "cv"), which accept zeros')
     notes: list[str] = []
@@ -421,6 +426,7 @@ def theil_decomposition(data, variable: str, by: str | None = None, *, permutati
     _require_years(df, "Theil's index")
     if not _inputs.years(df, variable):
         raise ValueError(f"No rows with data for {variable!r}")
+    _inputs.check_breaks(df, variable, _inputs.years(df, variable), how="span", what="theil_decomposition", ref=ref)
     _require_positive(df, variable)
     attrs = dict(df.attrs)
     df, by, notes = _grouped(df, by, ref)

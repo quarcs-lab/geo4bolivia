@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 
-from . import _inputs
+from . import _inputs, _time
 from ._engine._labels import resolve_label
 from ._engine._theme import (
     ANNOTATION_BG,
@@ -138,7 +138,8 @@ def _one_year(df: pd.DataFrame, variable: str | None, year, *, pooled: bool = Tr
     if isinstance(year, list | tuple | set):
         raise ValueError("year must be one year" + (' or "all"' if pooled else "") + ", not a list")
     period = _inputs.pick_year(df, variable, year)
-    return (df if period is None else df[df[TIME] == period]), period
+    rows = df if period is None else df[df[TIME] == period]
+    return rows, (_inputs.label(df, period) if period is not None and _inputs.monthly(df) else period)
 
 
 def _pooled_text(df: pd.DataFrame, year, period) -> str:
@@ -439,17 +440,18 @@ class TrendResult(Interpretable):
     def interpret(self, *, lang: str = "en") -> str:
         """The change from the first year to the last, overall and by group, in words."""
         moved = "rose" if self.change > 0 else "fell" if self.change < 0 else "did not change"
+        both = "both months" if isinstance(self.first, str) else "both years"     # monthly results carry labels
         lines = [f"Between {self.first} and {self.last}, the {self.stat} of **{self.label}** across "
                  f"{self.n_units:,} units {moved}"
                  + (f" from {_num(self.value_first)} to {_num(self.value_last)} (a change of {_signed(self.change)})."
-                    if self.change else f": it was {_num(self.value_first)} in both years.")]
+                    if self.change else f": it was {_num(self.value_first)} in {both}.")]
         if not math.isnan(self.share_rising):
             if self.share_rising in (0.0, 1.0):
-                lines.append(("Every unit" if self.share_rising else "No unit") + " with data in both years ended "
+                lines.append(("Every unit" if self.share_rising else "No unit") + f" with data in {both} ended "
                              "higher than it started.")
             else:
                 share = f"{self.share_rising:.1%}" if not 0.01 <= self.share_rising <= 0.99 else f"{self.share_rising:.0%}"
-                lines.append(f"{share} of the units with data in both years ended higher than "
+                lines.append(f"{share} of the units with data in {both} ended higher than "
                              "they started: the summary line describes the typical unit, not every unit.")
         if self.by is not None:
             wide = self.df[self.df[TIME].isin([self.first, self.last])].pivot(index=self.by, columns=TIME,
@@ -755,11 +757,18 @@ def distribution(data, variable: str, year=None, *, by: str | None = None, kind:
         have = _inputs.years(df, variable)
         if not have:
             raise ValueError(f"No rows with data for {variable!r}")
+        monthly = _inputs.monthly(df)
+        limit = 4 if kind == "histogram" else 40 if monthly else len(have)
         if year is None:
-            chosen = have if kind != "histogram" or len(have) <= 4 else have[-1:]
+            chosen = have if len(have) <= limit else have[-1:]
             if chosen != have:
-                notes.append(f"The panel has {len(have)} years: the histogram shows the last one, {have[-1]}. "
-                             "Pass year= (a year or a list) to choose, or use another kind to compare them all.")
+                if monthly:
+                    notes.append(f"The panel has {len(have)} months: the figure shows the last one, "
+                                 f"{_inputs.label(df, have[-1])}. Pass year= (a month, a year or a list) to choose"
+                                 + (", or use another kind to compare them all." if kind == "histogram" else "."))
+                else:
+                    notes.append(f"The panel has {len(have)} years: the histogram shows the last one, {have[-1]}. "
+                                 "Pass year= (a year or a list) to choose, or use another kind to compare them all.")
         elif _is_all(year):
             chosen = have
         elif isinstance(year, list | tuple | set):
@@ -767,7 +776,10 @@ def distribution(data, variable: str, year=None, *, by: str | None = None, kind:
         else:
             chosen = [_inputs.pick_year(df, variable, year)]
         rows = df[df[TIME].isin(chosen)]
-        split, by_label = TIME, "Year"
+        if monthly:                                   # months as "2024-12", which sort as they should
+            rows = rows.assign(**{TIME: rows[TIME].map(lambda t: _inputs.label(df, t))})
+            chosen = [_inputs.label(df, t) for t in chosen]
+        split, by_label = TIME, "Month" if monthly else "Year"
         period = chosen[0] if len(chosen) == 1 else None
         default_title = f"Distribution of {label}, {period}" if period is not None else f"Distribution of {label} by year"
 
@@ -973,7 +985,8 @@ def scatter(data, x: str, y: str, year=None, *, color: str | None = None, size: 
 # --- trend ------------------------------------------------------------------------------------
 
 def trend(data, variable: str, *, by: str | None = None, units: bool = True, stat: str = "mean",
-          max_units: int = 400, title: str | None = None, ref: str | None = None) -> TrendResult:
+          max_units: int = 400, first=None, last=None, title: str | None = None,
+          ref: str | None = None) -> TrendResult:
     """A variable over time: its mean (or median) across units, with a band, and each unit's path.
 
     Parameters
@@ -993,12 +1006,16 @@ def trend(data, variable: str, *, by: str | None = None, units: bool = True, sta
     max_units
         Draw at most this many unit trajectories (a reproducible random sample
         when there are more); the statistics always use every unit
+    first, last
+        The first and last period to show (default: all); years, or months
+        (``"2024-12"``) on monthly data, which are drawn on a date axis
     title
         The figure title
 
     Notes
     -----
-    The panel needs at least two years with data.
+    The panel needs at least two periods with data. A span that crosses a break in the
+    series (``geo.breaks``) warns, and the break is marked on the figure.
 
     Returns
     -------
@@ -1019,7 +1036,14 @@ def trend(data, variable: str, *, by: str | None = None, units: bool = True, sta
     if len(have) < 2:
         raise ValueError(f"trend needs at least two years with data for {variable!r}; the table has "
                          + (str(have) if TIME in df.columns else "no year column"))
-    notes: list[str] = []
+    monthly = _inputs.monthly(df)
+    if first is not None or last is not None:
+        have = _time.window(have, first, last, monthly=monthly)
+        rows = rows[rows[TIME].isin(have)]
+        if len(have) < 2:
+            raise ValueError(f"trend needs at least two periods between {first} and {last}")
+    notes: list[str] = list(_time.check_breaks(df, variable, have, how="span", monthly=monthly, what="trend",
+                                               ref=ref, stacklevel=3))
     first, last = have[0], have[-1]
 
     def stats(frame: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
@@ -1044,6 +1068,12 @@ def trend(data, variable: str, *, by: str | None = None, units: bool = True, sta
     wide = rows[rows[TIME].isin([first, last])].pivot_table(index=ENTITY, columns=TIME, values=variable).dropna()
     rising = float((wide[last] > wide[first]).mean()) if len(wide) and {first, last} <= set(wide.columns) else math.nan
 
+    def x_of(values):
+        """Periods as the figure's x values: years, or the first day of each month."""
+        if not monthly:
+            return list(values)
+        return [None if v is None else _month_date(v) for v in values]
+
     fig = go.Figure()
     if units:
         ids = rows[ENTITY].drop_duplicates().sort_values().to_numpy(dtype=object)
@@ -1057,7 +1087,7 @@ def trend(data, variable: str, *, by: str | None = None, units: bool = True, sta
         ys: list = []
         text: list = []
         for _, part in paths.groupby(ENTITY, sort=False):
-            xs += [*part[TIME].tolist(), None]
+            xs += [*x_of(part[TIME].tolist()), None]
             ys += [*part[variable].tolist(), None]
             text += [*part[NAME].astype(str).tolist(), None]
         fig.add_trace(go.Scatter(x=xs, y=ys, text=text, mode="lines", name=legend, connectgaps=False,
@@ -1069,12 +1099,12 @@ def trend(data, variable: str, *, by: str | None = None, units: bool = True, sta
         part = table if group is None else table[table[by] == group]
         name = stat_name if group is None else str(group)
         colour = color_for(k)
-        years = part[TIME].tolist()
+        years = x_of(part[TIME].tolist())
         fig.add_trace(go.Scatter(x=years + years[::-1], y=part["upper"].tolist() + part["lower"].tolist()[::-1],
                                  fill="toself", fillcolor=_rgba(colour, 0.2), line={"width": 0}, mode="lines",
                                  hoverinfo="skip", showlegend=False, legendgroup=name))
         fig.add_trace(go.Scatter(x=years, y=part[stat], mode="lines+markers", name=name, legendgroup=name,
-                                 line={"color": colour, "width": 3}, marker={"size": 7},
+                                 line={"color": colour, "width": 3}, marker={"size": 3 if monthly else 7},
                                  customdata=np.c_[part["lower"], part["upper"], part["n"]],
                                  hovertemplate=(f"<b>{name}</b>, %{{x}}<br>{stat}: %{{y:,.4~g}}<br>band: "
                                                 "%{customdata[0]:,.4~g} to %{customdata[1]:,.4~g}<br>"
@@ -1085,14 +1115,55 @@ def trend(data, variable: str, *, by: str | None = None, units: bool = True, sta
         subtitle += "; grey lines: each unit"
     apply_default_layout(fig, title=title if title is not None else f"{label} over time", subtitle=subtitle,
                          legend={"title": {"text": by_label}} if by is not None else {})
-    fig.update_xaxes(title_text="Year", tickformat="d",
-                     **({"tickmode": "array", "tickvals": have} if len(have) <= 12 else {}))
+    if monthly:
+        fig.update_xaxes(title_text="Month", type="date")
+    else:
+        fig.update_xaxes(title_text="Year", tickformat="d",
+                         **({"tickmode": "array", "tickvals": have} if len(have) <= 12 else {}))
+    for entry in _crossed_breaks(df, variable, have, monthly, ref):     # a dotted line at each break crossed
+        x0, x1 = entry
+        at = (_month_date(x0) + (_month_date(x1) - _month_date(x0)) / 2) if monthly else (x0 + x1) / 2
+        fig.add_vline(x=at, line={"dash": "dot", "color": "rgba(0,0,0,0.45)", "width": 1})
     fig.update_yaxes(title_text=label)
 
-    return TrendResult(df=table.reset_index(drop=True), fig=fig, var=variable, by=by, stat=stat, first=first,
-                       last=last, value_first=float(overall.loc[first]), value_last=float(overall.loc[last]),
+    shown_first, shown_last = (_inputs.label(df, first), _inputs.label(df, last)) if monthly else (first, last)
+    if monthly and _time.split(first)[1] != _time.split(last)[1]:
+        notes.append(f"{shown_first} and {shown_last} are different calendar months, so the change between them mixes "
+                     "growth with the seasons; pass first= and last= in the same month (two Decembers, say) to "
+                     "compare like with like.")
+    out = _time.from_decimal(table.reset_index(drop=True)) if monthly else table.reset_index(drop=True)
+    return TrendResult(df=out, fig=fig, var=variable, by=by, stat=stat, first=shown_first,
+                       last=shown_last, value_first=float(overall.loc[first]), value_last=float(overall.loc[last]),
                        change=float(overall.loc[last] - overall.loc[first]), share_rising=rising,
                        n_units=int(rows[ENTITY].nunique()), label=label, by_label=by_label, notes=tuple(notes))
+
+
+def _month_date(t):
+    """The first day of the month of a decimal year."""
+    y, m = _time.split(t)
+    return pd.Timestamp(year=y, month=m, day=1)
+
+
+def _crossed_breaks(df: pd.DataFrame, variable: str, have: list, monthly: bool, ref) -> list[tuple]:
+    """``(last old, first new)`` periods of the seams and steps the span ``have`` crosses."""
+    owner = _time.datasets_of(df).get(variable)
+    if not owner or len(have) < 2:
+        return []
+    try:
+        table = _time.breaks_table(owner, ref)
+    except Exception:  # offline, or data that are not in the project
+        return []
+    out = []
+    for entry in table:
+        if entry.get("kind") == "partial" or not entry.get("between") or not _time._applies(entry, variable):
+            continue
+        if not _time._crosses(entry, have[0], have[-1], monthly):
+            continue
+        a, b = (_time._point(v, monthly, end) for v, end in zip(entry["between"], ("old", "new"), strict=True))
+        if not monthly and isinstance(entry["between"][0], str):
+            a = b = float(_time.split(_time.parse(entry["between"][0]))[0])
+        out.append((a, b))
+    return out
 
 
 __all__ = ["correlation", "distribution", "extremes", "scatter", "trend"]

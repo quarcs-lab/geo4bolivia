@@ -11,8 +11,14 @@ GDO-specific information lives in ``geo:``-prefixed properties:
   ``weighted_mean:<field>`` rule names when the field is not in this dataset;
   ``geo.aggregate()`` and ``geo.combine()`` load it from there),
   ``geo:map`` (the headline map: ``{"variable", "year"[, "scale", "classify": "log",
-  "panels": [first, last]]}``; ``panels`` draws the page map as one panel per year),
-  ``geo:updated``
+  "panels": [first, last]]}``; ``panels`` draws the page map as one panel per period; on
+  monthly data the periods are months, ``"2024-12"``), ``geo:updated``,
+  ``geo:wide`` (the variables of the wide files and of ``load(wide=True)``, default: all;
+  a resource may carry its own), ``geo:breaks`` (breaks in the series: ``[{"kind": "seam" |
+  "step" | "partial", "between": [last old period, first new period] | "periods": [...],
+  "label", "description", "fields": [fnmatch patterns], "adjusted": true}]``; the functions
+  that compare periods warn when they cross one, see ``geo.breaks``),
+  ``"retired"`` in ``data/index.json`` (``{"<old id>": {"replaced_by", "ref"}}``)
 - source: ``geo:role`` (``original`` | ``intermediary``), ``geo:creator``,
   ``geo:homepage``, ``geo:license`` (``{"name", "title", "path"}``, the license of
   the source itself) and ``geo:attribution`` (the credit text the source asks for)
@@ -20,8 +26,10 @@ GDO-specific information lives in ``geo:``-prefixed properties:
   (every year with rows, e.g. ``[2012, 2024]`` for a two-period panel), ``geo:units``
   (number of units with rows), ``geo:path`` (CSV path in the repo,
   ``data/<dataset>/<scale>/<dataset>.csv``), ``geo:parquet``,
-  ``geo:source_geometry``. The build writes ``geo:period``, ``geo:years`` and ``geo:units``
-  from the data.
+  ``geo:source_geometry``, ``geo:compress`` (``true``: the CSV is published gzipped,
+  ``.csv.gz``, and the Stata file zipped, ``.dta.zip``). The build writes ``geo:period``,
+  ``geo:years`` and ``geo:units`` from the data and, for monthly data (a ``month`` column),
+  ``geo:frequency: "monthly"`` and ``geo:months`` (first and last month, ``"YYYY-MM"``).
 - field: ``geo:unit``, ``geo:source``, ``geo:role`` (``id`` | ``time`` |
   ``source_key`` | ``variable``), ``geo:aggregation`` (``sum`` | ``mean`` |
   ``min`` | ``max`` | ``weighted_mean:<field>`` | ``none``) and, when a panel stores
@@ -48,14 +56,29 @@ def package_path(dataset: str) -> str:
     return f"data/{dataset}/datapackage.json"
 
 
+def _index(ref: str | None = None) -> dict:
+    return json.load(store.open_binary(INDEX, ref))
+
+
 @cache
 def dataset_ids(ref: str | None = None) -> tuple[str, ...]:
-    return tuple(json.load(store.open_binary(INDEX, ref))["datasets"])
+    return tuple(_index(ref)["datasets"])
+
+
+def retired(ref: str | None = None) -> dict[str, dict]:
+    """``{old id: {"replaced_by", "ref"}}``: datasets that were removed, and where they went."""
+    return dict(_index(ref).get("retired") or {})
 
 
 @cache
 def package(dataset: str, ref: str | None = None) -> dict:
     if dataset not in dataset_ids(ref):
+        gone = retired(ref).get(dataset)
+        if gone:
+            new, old_ref = gone.get("replaced_by"), gone.get("ref")
+            raise KeyError(f"{dataset!r} was retired" + (f"; use {new!r} instead" if new else "")
+                           + (f". The old data are still at ref={old_ref!r}, e.g. "
+                              f"geo.load({dataset!r}, ref={old_ref!r})" if old_ref else ""))
         raise KeyError(f"Unknown dataset {dataset!r}; available: {', '.join(dataset_ids(ref))}")
     return json.load(store.open_binary(package_path(dataset), ref))
 
@@ -79,7 +102,18 @@ def resource(dataset: str, scale: str | None = None, ref: str | None = None) -> 
 
 
 def fields(dataset: str, scale: str | None = None, ref: str | None = None) -> list[dict]:
+    """The fields of the dataset's resource at ``scale`` (its native one by default): each resource
+    has its own schema, and a coarser one may have fields the native one lacks."""
     return resource(dataset, scale, ref)["schema"]["fields"]
+
+
+def all_fields(dataset: str, ref: str | None = None) -> list[dict]:
+    """Every field of every resource of a dataset, once each (the first resource's version)."""
+    out: dict[str, dict] = {}
+    for res in package(dataset, ref)["resources"]:
+        for f in res["schema"]["fields"]:
+            out.setdefault(f["name"], f)
+    return list(out.values())
 
 
 def variables(dataset: str, scale: str | None = None, ref: str | None = None) -> list[str]:
@@ -120,6 +154,62 @@ def citations(pkg: dict) -> list[str]:
     return out
 
 
+def frequency(res: dict) -> str:
+    """``"monthly"`` for a resource with a ``month`` column, else ``"annual"``."""
+    if res.get("geo:frequency"):
+        return res["geo:frequency"]
+    return "monthly" if any(f["name"] == "month" for f in res["schema"]["fields"]) else "annual"
+
+
+def time_keys(res: dict) -> list[str]:
+    """The time columns of a resource: ``["year"]`` or ``["year", "month"]``."""
+    return ["year", "month"] if frequency(res) == "monthly" else ["year"]
+
+
+def primary_key(res: dict) -> list[str]:
+    """The columns that identify a row: ``geo_id`` and the time columns."""
+    key = res["schema"].get("primaryKey")
+    return list(key) if key else ["geo_id", *time_keys(res)]
+
+
+def resource_months(res: dict) -> list[str]:
+    """The months a monthly resource has rows for, ``"YYYY-MM"`` (``[]`` for annual data)."""
+    if frequency(res) != "monthly" or not res.get("geo:months"):
+        return []
+    first, last = res["geo:months"]
+    y0, m0 = (int(x) for x in first.split("-"))
+    y1, m1 = (int(x) for x in last.split("-"))
+    missing = set(res.get("geo:months_missing") or [])
+    out = []
+    for k in range(y0 * 12 + m0 - 1, y1 * 12 + m1):
+        text = f"{k // 12}-{k % 12 + 1:02d}"
+        if text not in missing:
+            out.append(text)
+    return out
+
+
+def periods_text(res: dict) -> str:
+    """A resource's periods in words: ``"2001–2020"``, ``"2012, 2024"`` or
+    ``"1992-04 to 2024-12 (393 months)"``."""
+    months = resource_months(res)
+    if months:
+        return months[0] if len(months) == 1 else f"{months[0]} to {months[-1]} ({len(months)} months)"
+    return years_text(resource_years(res))
+
+
+def breaks(dataset: str, ref: str | None = None) -> list[dict]:
+    """The breaks in a dataset's series (``geo:breaks``)."""
+    return list(package(dataset, ref).get("geo:breaks") or [])
+
+
+def wide_variables(dataset: str, scale: str | None = None, ref: str | None = None) -> list[str] | None:
+    """The variables of the dataset's wide files (``geo:wide`` of the resource, else of the package);
+    ``None``: every variable."""
+    pkg = package(dataset, ref)
+    chosen = resource(dataset, scale, ref).get("geo:wide", pkg.get("geo:wide"))
+    return list(chosen) if chosen else None
+
+
 def resource_years(res: dict) -> list[int]:
     """The years a resource has rows for: ``geo:years``, else every year of ``geo:period``."""
     if res.get("geo:years"):
@@ -141,7 +231,8 @@ def years_text(years) -> str:
 
 
 def field_index(ref: str | None = None) -> dict[str, dict]:
-    """Every field of every dataset by name (the first dataset that defines a name wins)."""
+    """Every field of every dataset by name (the first dataset that defines a name wins; a table
+    that records where its columns come from, ``geo:datasets``, is labelled from those)."""
     out: dict[str, dict] = {}
     for ds in dataset_ids(ref):
         for res in package(ds, ref)["resources"]:

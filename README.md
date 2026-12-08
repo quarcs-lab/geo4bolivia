@@ -66,16 +66,17 @@ The [articles](https://quarcs-lab.github.io/geo4bolivia/articles/) take one ques
 
 ## The data
 
-The package reads the observatory's published files from [quarcs-lab/gdo4bolivia](https://github.com/quarcs-lab/gdo4bolivia); `ref="v0.9.2"` freezes them at a release.
+The package reads the observatory's published files from [quarcs-lab/gdo4bolivia](https://github.com/quarcs-lab/gdo4bolivia); `ref="v0.10.0"` freezes them at a release.
 
 | Dataset | What | Units and years |
 | --- | --- | --- |
 | `sdg`, `sdg01` to `sdg17` | [Atlas de los ODS en Bolivia 2026](https://atlasods.sdsnbolivia.org/) (Andersen & Argandoña, SDSN Bolivia): the Sustainable Development Index, 15 goal indices and 81 indicators | 343 municipalities (map343, 2025 map), about 2012 and about 2024 |
 | `pop` | Population (WorldPop) and density | 339 municipalities (map339, 2015 map), 2001 to 2020 |
-| `ntl` | Night-time lights per capita (VIIRS) | 339 municipalities (map339), 2012 to 2020 |
+| `ntl_viirs`, `ntl_viirs_rh`, `ntl_dmsp`, `ntl_dmsp_rh` | Night-time lights from [NTL4Bolivia](https://quarcs-lab.github.io/ntl4bolivia/), the Subnational Nighttime Lights Atlas of Bolivia (Mendez 2026): the VIIRS-like and DMSP-like series, as published and reharmonized across the satellite seam (`_rh`), 83 to 99 statistics each | 343 municipalities (map343), with the departments' and Bolivia's own values, 1992 to 2024 |
+| `ntl_viirs_m`, `ntl_viirs_m_rh` | The VIIRS-like night-time lights of NTL4Bolivia every month, as published and reharmonized | 343 municipalities (map343), with the departments' and Bolivia's own values, April 1992 to December 2024 |
 | `emb` | Satellite embeddings, 64 dimensions, area- and population-weighted | 339 municipalities (map339), 2017 |
 
-`geo.info(dataset)` gives each dataset's sources and licenses and `geo.cite(dataset)` how to cite it: its original sources, then the observatory, then the other sources. The SDG data are on SDSN Bolivia's municipal map of 2025 (`map343`; the Atlas and the map are licensed by SDSN Bolivia under CC BY 4.0), `pop`, `ntl` and the embeddings on the map of 2015 (`map339`); the two maps share their geo IDs, and the spatial functions take `map=` when a table does not say which one it is on.
+`geo.info(dataset)` gives each dataset's sources and licenses and `geo.cite(dataset)` how to cite it: its original sources, then the observatory, then the other sources. The SDG data and the night-time lights are on SDSN Bolivia's municipal map of 2025 (`map343`; the Atlas and the map are licensed by SDSN Bolivia under CC BY 4.0), `pop` and the embeddings on the map of 2015 (`map339`); the two maps share their geo IDs, and the spatial functions take `map=` when a table does not say which one it is on. The lights' long series have breaks where the satellites change, which `geo.breaks(dataset)` lists.
 
 Without the package, the same files are plain CSV and Parquet:
 
@@ -105,7 +106,7 @@ uv run python tools/build_docs.py    # documentation site, into docs/_site
 
 ## Cite
 
-Mendez, C. (2026). *geo4bolivia: spatial data science for Bolivia's subnational development data* (version 0.9.4). <https://quarcs-lab.github.io/geo4bolivia/>
+Mendez, C. (2026). *geo4bolivia: spatial data science for Bolivia's subnational development data* (version 0.10.0). <https://quarcs-lab.github.io/geo4bolivia/>
 
 Please also cite the sources of the datasets you use (`geo.cite(dataset)`).
 

@@ -62,6 +62,10 @@ def _panel_inputs(data, scale, years, variables, labels, groups, ref):
     df = io.add_names(df, groups=present + groups, scale=scale, ref=ref).reset_index(drop=True)
     for col in present + groups:
         described[col] = _group_label(col, ref)
+    monthly = "month" in df.columns and "year" in df.columns
+    if monthly and "ym" not in df.columns:   # one integer time variable: months since January 1960 (Stata's %tm)
+        df.insert(df.columns.get_loc("month") + 1, "ym",
+                  ((df["year"].astype(int) - 1960) * 12 + df["month"].astype(int) - 1).astype("int64"))
 
     rows = []
     for col in df.columns:
@@ -69,6 +73,12 @@ def _panel_inputs(data, scale, years, variables, labels, groups, ref):
             typ, role, text = "entity", "", ("geo ID", "geo ID")
         elif col == "name":
             typ, role, text = "factor", "entity_name", ("Unit name", "Name")
+        elif col == "ym" and monthly:
+            typ, role, text = "time", "", ("Month (months since 1960-01)", "Month, counted from January 1960")
+        elif col == "month" and monthly:
+            typ, role, text = "factor", "", ("Calendar month", "Calendar month, 1 to 12")
+        elif col == "year" and monthly:
+            typ, role, text = "numeric", "", ("Year", "Year")
         elif col == "year":
             typ, role, text = "time", "", ("Year", "Year")
         else:
@@ -100,7 +110,8 @@ def for_geometrics(data, scale: str | None = None, years=None, variables=None, l
     -------
     geopandas.GeoDataFrame
         gdf : GeoDataFrame with ``geo_id`` and ``geometry`` (EPSG:4326)
-        df : the panel with ``geo_id``, ``name``, ``year``, the group names and the variables
+        df : the panel with ``geo_id``, ``name``, ``year`` (monthly data: also ``month`` and ``ym``, the
+        month as an integer, the time variable), the group names and the variables
         df_dict : one row per ``df`` column with ``var_name``, ``var_def``, ``label``,
             ``type`` (entity / time / factor / numeric), ``role`` and ``can_be_na``
     """
@@ -134,7 +145,8 @@ def for_expdpy(data, scale: str | None = None, years=None, variables=None, label
     Returns
     -------
     dict
-        df : the panel with ``geo_id``, ``name``, ``year``, the group names and the variables
+        df : the panel with ``geo_id``, ``name``, ``year`` (monthly data: also ``month`` and ``ym``, the
+        month as an integer, the time variable), the group names and the variables
         df_def : the data dictionary (``var_name``, ``var_def``, ``label``, ``type``,
             ``role``, ``can_be_na``); pass both to ``ex.set_labels(df, df_def, set_panel=True)``
     """

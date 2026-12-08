@@ -108,7 +108,7 @@ geo.trend(sdg, "index_sdg", by="department")
 
 The mean rose from 50.1 to 60.1, and 342 of the 343 municipalities ended higher than they started. Every department's mean rose: Pando's the most (+11.5) and Santa Cruz's the least (+7.8), and the gap between the highest and the lowest department mean narrowed from 11.9 to 10.5 points.
 
-With two periods a trend is only two points joined by a line. The same function is more telling on datasets with many years, such as night-time lights (`geo.trend("ntl", "ln_NTLpc")`, 2012 to 2020).
+With two periods a trend is only two points joined by a line. The same function is more telling on datasets with many years, such as the night-time lights of `ntl_viirs`, every year from 1992 to 2024: `geo.trend("ntl_viirs", "ln_ntl_mean", first=2013)` keeps to one satellite era, for reasons `geo.breaks("ntl_viirs")` lists.
 
 ## 7. On the map
 

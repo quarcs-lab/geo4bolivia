@@ -48,11 +48,12 @@ res.interpret()    # a reading of the numbers in words
 
 **Rules that avoid the usual mistakes**
 
-- The SDG Atlas datasets (`sdg`, `sdg01` to `sdg17`) have **two periods**, stored as years 2012 and 2024, for the 343 municipalities of `map343`. `pop` (2001 to 2020), `ntl` (2012 to 2020) and the embeddings are on `map339`, the 2015 map of 339 municipalities.
+- The SDG Atlas datasets (`sdg`, `sdg01` to `sdg17`) have **two periods**, stored as years 2012 and 2024, for the 343 municipalities of `map343`. The night-time lights (`ntl_viirs`, `ntl_viirs_rh`, `ntl_dmsp`, `ntl_dmsp_rh`, 1992 to 2024; `ntl_viirs_m` and `ntl_viirs_m_rh`, monthly, with a `month` column) are on `map343` too. `pop` (2001 to 2020) and the embeddings are on `map339`, the 2015 map of 339 municipalities. The dataset `ntl` was retired in 0.10.0: use `ntl_viirs` (the old data stay at `ref="v0.9.2"`).
 - **Two municipal maps share their geo IDs.** A loaded dataset knows its map; a table built by merging datasets does not, so pass `map="map343"` or `map="map339"` to the spatial functions (`geo.moran`, `geo.lisa`, `geo.map`, ...). The scale `"municipality"` no longer exists.
-- `sigma_convergence` compares the two SDG periods without fitting a trend. A dispersion trend needs three usable years; for methods that need longer series, use datasets such as `pop` or `ntl`.
-- `beta_convergence` and `sigma_convergence` take a variable in **levels** and log it themselves. `ln_NTLpc` is already a logarithm: use `np.exp` first.
-- Link tables by **code**, never by name: municipality names repeat across departments. `geo.link(table, scale="map343", on="<column>", key="ine_code")`.
+- `sigma_convergence` compares the two SDG periods without fitting a trend. A dispersion trend needs three usable years; for methods that need longer series, use datasets such as `pop` or `ntl_viirs`.
+- **Long series have breaks.** The lights change satellite (a seam between 2011 and 2012 in `ntl_viirs`, between 2013 and 2014 in `ntl_dmsp`) and input (a step in January 2017). `geo.breaks(dataset)` lists the breaks; compare periods within one era (`first=2013` or `years=(2013, 2024)`), and do not ignore a `geo.BreakWarning`.
+- `beta_convergence` and `sigma_convergence` take a variable in **levels** and log it themselves. `ln_ntl_mean` is already a logarithm: pass `ntl_mean` instead, with its zeros set to missing (`df["ntl_mean"].where(df["ntl_mean"] > 0)`), since the logarithm of zero does not exist and the functions refuse it.
+- Link tables by **code**, never by name: municipality names repeat across departments. `geo.link(table, scale="map343", on="<column>", key="ine_code")`. INE renumbered seven municipalities in 2024: use `key="ine_code_2024"` for codes of the 2024 census (NTL4Bolivia's `ine_mun_id`).
 - Use the vocabulary of the package: `variable`, `year`, `first` and `last`, `by`, `y` and `x`.
 - Results describe **associations**. Do not turn them into causal statements.
 - Cite the data: `print(geo.cite("sdg01"))` gives the citation and the credits the sources require.

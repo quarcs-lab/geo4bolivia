@@ -19,12 +19,13 @@ from collections.abc import Iterable
 import geopandas as gpd
 import pandas as pd
 
-from . import io, project
+from . import _time, io, project
 from .io import SCALE_KEY
 
 ENTITY, TIME, NAME = "geo_id", "year", "name"
 _LABELS_KEY = "geo_labels"     # where the engine keeps the labels declared on a table (``_engine._labels``)
 _NOTE_KEY = "geo_left_out"      # a note on the units ``spatial`` left out, passed on to the result
+_NOTES_KEY = "geo_notes"        # other notes for the result (how a period was read, breaks in the series)
 
 
 def as_list(value) -> list:
@@ -143,6 +144,9 @@ def panel(data, variables=None, *, groups=None, gdf=None, numeric: bool = True, 
             raise ValueError(f"The table needs a {ENTITY!r} column (as returned by load)")
         recorded = scale or getattr(data, "attrs", {}).get(SCALE_KEY)
         df = pd.DataFrame(data).drop(columns="geometry", errors="ignore").copy()
+        for key in (_time.FREQUENCY_KEY, _NOTES_KEY, _NOTE_KEY):     # what an earlier step recorded
+            if key in data.attrs:
+                df.attrs[key] = data.attrs[key]
         missing = [v for v in variables if v not in df.columns]
         if missing:
             raise ValueError(f"No column(s) {missing} in the table; it has {[c for c in df.columns if c != ENTITY]}")
@@ -151,6 +155,10 @@ def panel(data, variables=None, *, groups=None, gdf=None, numeric: bool = True, 
         df = _with_names(df, gdf, groups, ref)
     if recorded:
         df.attrs[SCALE_KEY] = recorded
+    owners = _time.datasets_of(data) if not isinstance(data, str) else _time.datasets_of(df)
+    df = _time.to_decimal(df)       # monthly data: decimal years in ``year``, so every horizon is in years
+    if owners:
+        df.attrs[_time.DATASETS_KEY] = owners
     df = _distinct_groups(df, ref)
     if numeric:
         text = [v for v in variables if not pd.api.types.is_numeric_dtype(df[v])]
@@ -164,29 +172,59 @@ def panel(data, variables=None, *, groups=None, gdf=None, numeric: bool = True, 
     return df
 
 
-def years(df: pd.DataFrame, variables=None) -> list[int]:
-    """The years of a panel with data for every one of ``variables``, sorted; ``[]`` without a year column."""
+def years(df: pd.DataFrame, variables=None) -> list:
+    """The periods of a panel with data for every one of ``variables``, sorted: years, or decimal
+    years for monthly data (``_time``); ``[]`` without a year column."""
     if TIME not in df.columns:
         return []
-    cols = as_list(variables)
-    rows = df[df[cols].notna().all(axis=1)] if cols else df
-    return sorted(int(y) for y in rows[TIME].dropna().unique())
+    return _time.periods(df, as_list(variables))
 
 
-def pick_year(df: pd.DataFrame, variables, year) -> int | None:
-    """The year to analyse: the one asked for (checked), else the last with data; ``None`` without years."""
+def monthly(df) -> bool:
+    """A panel of monthly data (decimal years in ``year``)."""
+    return _time.is_monthly(df)
+
+
+def label(df, period) -> str:
+    """A period as text: ``2024``, or ``2024-12`` for monthly data."""
+    return _time.label(period, monthly(df))
+
+
+def pick_period(df: pd.DataFrame, variables, year) -> tuple:
+    """The period to analyse and a note on how it was read: the one asked for (checked; on monthly
+    data a year is its last month with data), else the last with data; ``(None, None)`` without years."""
     have = years(df, variables)
     if not have:
         if year is not None and TIME not in df.columns:
             raise ValueError("The table has no year column, so year= cannot be used")
         if TIME in df.columns:
             raise ValueError(f"No year has data for {as_list(variables)}")
-        return None
+        return None, None
     if year is None:
-        return have[-1]
-    if int(year) not in have:
-        raise ValueError(f"No rows for {year}; the years with data are {have}")
-    return int(year)
+        return have[-1], None
+    return _time.resolve(year, have, monthly(df))
+
+
+def pick_year(df: pd.DataFrame, variables, year):
+    """The year (or month) to analyse: the one asked for (checked), else the last with data."""
+    return pick_period(df, variables, year)[0]
+
+
+def add_note(df: pd.DataFrame, note: str | None) -> None:
+    """Record a note for the result of the analysis of ``df`` (``finish`` adds it)."""
+    if note:
+        df.attrs[_NOTES_KEY] = [*df.attrs.get(_NOTES_KEY, []), note]
+
+
+def check_breaks(df: pd.DataFrame, variables, points, *, how: str = "pair", what: str = "This comparison",
+                 ref: str | None = None) -> list[str]:
+    """Warn when the periods compared cross a break in the series of the variables' dataset, and
+    record the notes on ``df`` for the result (``finish``)."""
+    notes = _time.check_breaks(df, variables, points, how=how, monthly=monthly(df), what=what, ref=ref,
+                               stacklevel=4)
+    for note in notes:
+        add_note(df, note)
+    return notes
 
 
 def shapes(df: pd.DataFrame | None, gdf=None, *, scale: str | None = None, ids: Iterable | None = None,
@@ -275,8 +313,8 @@ def spatial_weights(gdf: gpd.GeoDataFrame, w=None, *, method: str = "queen", **o
     return sub
 
 
-def one_year(df: pd.DataFrame) -> int | None:
-    """The year of a panel that holds a single year (``None`` without a year column)."""
+def one_year(df: pd.DataFrame):
+    """The year (or month) of a panel that holds a single one (``None`` without a year column)."""
     have = years(df)
     return have[0] if len(have) == 1 else None
 
@@ -307,13 +345,18 @@ def spatial(data, variables=None, *, year=None, gdf=None, w=None, groups=None, w
     """
     df = panel(data, variables, groups=groups, gdf=gdf, scale=scale, ref=ref)
     cols = as_list(variables)
+    notes = []
     if TIME in df.columns:
         if isinstance(year, str) and year.lower() == "all":
             df = df[df[TIME].isin(years(df, cols))]        # a year without any data is not a year of the panel
         elif isinstance(year, list | tuple):
-            df = df[df[TIME].isin([pick_year(df, cols, y) for y in year])]
+            picked = [pick_period(df, cols, y) for y in year]
+            notes = [n for _, n in picked if n]
+            df = df[df[TIME].isin([p for p, _ in picked])]
         else:
-            df = df[df[TIME] == pick_year(df, cols, year)]
+            chosen, note = pick_period(df, cols, year)
+            notes = [note] if note else []
+            df = df[df[TIME] == chosen]
     elif year is not None and not (isinstance(year, str) and year.lower() == "all"):
         raise ValueError("The table has no year column, so year= cannot be used")
     if cols:
@@ -328,12 +371,15 @@ def spatial(data, variables=None, *, year=None, gdf=None, w=None, groups=None, w
     geo = shapes(df, gdf, ids=ids, ref=ref)
     kept = df[df[ENTITY].isin(set(geo[ENTITY]))].reset_index(drop=True)
     kept.attrs = dict(df.attrs)
+    for note in notes:
+        add_note(kept, note)
     left_out = df[ENTITY].nunique() - kept[ENTITY].nunique()
     if left_out:
         when = years(kept)
         kept.attrs[_NOTE_KEY] = (
             f"{left_out} of {df[ENTITY].nunique()} units are left out: no data for {', '.join(cols) or 'the variables'}"
-            + (f" in {when[0]}" if len(when) == 1 else " in every year kept" if when else "") + ", or no boundary")
+            + (f" in {label(kept, when[0])}" if len(when) == 1 else " in every year kept" if when else "")
+            + ", or no boundary")
     return kept, geo, (spatial_weights(geo, w) if weights else None)
 
 def finish(result, names: pd.Series | pd.DataFrame | None = None):
@@ -354,12 +400,18 @@ def finish(result, names: pd.Series | pd.DataFrame | None = None):
     if names is None:
         return out
     if isinstance(names, pd.DataFrame):
+        if monthly(names):                                # decimal years back to years and months
+            changes = {f: _time.from_decimal(frame) for f, frame in out._frames().items() if TIME in frame.columns}
+            if changes:
+                out = dataclasses.replace(out, **changes)
         labels = names.attrs.get(_LABELS_KEY)
         if labels and isinstance(getattr(out, "df", None), pd.DataFrame):
             out.df.attrs[_LABELS_KEY] = dict(labels)      # the readings name variables by their labels
-        note = names.attrs.get(_NOTE_KEY)
-        if note and isinstance(getattr(out, "notes", None), tuple) and note not in out.notes:
-            out = dataclasses.replace(out, notes=(note, *out.notes))
+        extra = [n for n in [names.attrs.get(_NOTE_KEY), *names.attrs.get(_NOTES_KEY, [])] if n]
+        if extra and isinstance(getattr(out, "notes", None), tuple | list):
+            fresh = [n for n in dict.fromkeys(extra) if n not in out.notes]
+            if fresh:
+                out = dataclasses.replace(out, notes=(*fresh, *out.notes))
         if NAME not in names.columns:
             return out
         names = names.drop_duplicates(ENTITY).set_index(ENTITY)[NAME]

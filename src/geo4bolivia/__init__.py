@@ -23,18 +23,19 @@ The documentation site (``config()["documentation"]``) has a guide, articles and
 example for every function.
 """
 
+from ._time import BreakWarning
 from .aggregate import aggregate, overlay, overlay_weights
 from .bridge import for_expdpy, for_geometrics
 from .convergence import beta_convergence, convergence_clubs, sigma_convergence
 from .create import check, combine, link, save, zonal
-from .discover import cite, describe, info, labels, reference_years, search
+from .discover import breaks, cite, describe, info, labels, reference_years, search
 from .dynamics import lisa_transitions, rank_mobility, spatial_transitions, transitions
 from .explore import correlation, distribution, extremes, scatter, trend
 from .inequality import inequality, theil_decomposition
 from .io import add_names, boundaries, crosswalk, datasets, dictionary, load, units
 from .local import mgwr
 from .models import panel_model, regression, spatial_diagnostics, spatial_model
-from .panel import change
+from .panel import annual, change
 from .plot import map
 from .project import PACKAGE as PACKAGE
 from .project import config
@@ -44,11 +45,12 @@ from .spatial import connectivity, lisa, moran, weights
 
 __all__ = [
     # find and understand the data
-    "datasets", "search", "info", "dictionary", "reference_years", "cite", "labels", "describe",
+    "datasets", "search", "info", "dictionary", "reference_years", "breaks", "cite", "labels", "describe",
+    "BreakWarning",
     # load data, units and boundaries
     "load", "add_names", "units", "boundaries", "crosswalk", "scales", "ancestors", "scale_of", "config",
     # work with panels and scales
-    "change", "aggregate", "combine", "overlay", "overlay_weights",
+    "change", "annual", "aggregate", "combine", "overlay", "overlay_weights",
     # build your own indicators
     "link", "check", "zonal", "save",
     # explore
@@ -68,4 +70,4 @@ __all__ = [
     # companion packages
     "for_expdpy", "for_geometrics",
 ]
-__version__ = "0.9.4"
+__version__ = "0.10.0"
