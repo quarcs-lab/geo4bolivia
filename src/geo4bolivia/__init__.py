@@ -12,7 +12,8 @@
 Every analysis function takes a dataset id or a panel with ``geo_id`` (and ``year``),
 finds the boundaries, the spatial weights and the labels itself, and returns a result
 object. The families: explore (``correlation``, ``extremes``, ``distribution``,
-``scatter``, ``trend``), spatial dependence (``weights``, ``connectivity``, ``moran``,
+``scatter``, ``trend``, ``compare_series``), monthly data (``seasonality``,
+``anomalies``), spatial dependence (``weights``, ``connectivity``, ``moran``,
 ``lisa``), convergence (``beta_convergence``, ``sigma_convergence``,
 ``convergence_clubs``), transitions (``transitions``, ``spatial_transitions``,
 ``lisa_transitions``, ``rank_mobility``), inequality (``inequality``,
@@ -30,7 +31,7 @@ from .convergence import beta_convergence, convergence_clubs, sigma_convergence
 from .create import check, combine, link, save, zonal
 from .discover import breaks, cite, describe, info, labels, reference_years, search
 from .dynamics import lisa_transitions, rank_mobility, spatial_transitions, transitions
-from .explore import correlation, distribution, extremes, scatter, trend
+from .explore import compare_series, correlation, distribution, extremes, scatter, trend
 from .inequality import inequality, theil_decomposition
 from .io import add_names, boundaries, crosswalk, datasets, dictionary, load, units
 from .local import mgwr
@@ -41,6 +42,7 @@ from .project import PACKAGE as PACKAGE
 from .project import config
 from .scales import ancestors, scale_of
 from .scales import table as scales
+from .seasons import anomalies, seasonality
 from .spatial import connectivity, lisa, moran, weights
 
 __all__ = [
@@ -54,7 +56,9 @@ __all__ = [
     # build your own indicators
     "link", "check", "zonal", "save",
     # explore
-    "correlation", "extremes", "distribution", "scatter", "trend",
+    "correlation", "extremes", "distribution", "scatter", "trend", "compare_series",
+    # monthly data: seasons and shocks
+    "seasonality", "anomalies",
     # maps and spatial dependence
     "map", "weights", "connectivity", "moran", "lisa",
     # convergence
@@ -70,4 +74,4 @@ __all__ = [
     # companion packages
     "for_expdpy", "for_geometrics",
 ]
-__version__ = "0.10.0"
+__version__ = "0.11.0"

@@ -17,6 +17,16 @@ Paste the address into the conversation, or attach the file. For example:
 
 > Read https://quarcs-lab.github.io/geo4bolivia/llms-full.txt. Then, with geo4bolivia in Google Colab, test whether multidimensional poverty (`sdg1_2_mpi` in dataset `sdg01`) is spatially clustered in 2024 and map the clusters.
 
+Prompts like these work for the night-time lights of NTL4Bolivia:
+
+> Read https://quarcs-lab.github.io/geo4bolivia/llms-full.txt. Then, with geo4bolivia in Google Colab, map the night-time light of Bolivia's municipalities (`ln_ntl_mean` in `ntl_viirs`) in 2017 and 2024 in common classes, and test whether the municipalities that were darker in 2017 grew faster to 2024 (`geo.beta_convergence` on `ntl_mean`, with its zeros set to missing).
+
+> With geo4bolivia, describe the seasons of the monthly night-time light (`ntl_mean` in `ntl_viirs_m`) since 2017 with `geo.seasonality`, by department, and find the months of 2020 and 2021 that fell furthest below the same months of 2017–2019 with `geo.anomalies`.
+
+> With geo4bolivia, compare the original and the reharmonized VIIRS-like lights (`ntl_viirs` and `ntl_viirs_rh`, whose variable is `ntl_mean_rh`) with `geo.compare_series`, and say in which years they rank the municipalities differently.
+
+> With geo4bolivia, join the night-time light of 2024 (`ntl_viirs`) with multidimensional poverty (`sdg1_2_mpi` in `sdg01`) and urbanization (`sdg`) with `geo.combine`, regress poverty on log light and urbanization, and check whether a spatial model is needed (`geo.spatial_diagnostics`).
+
 ## The essentials, for an assistant
 
 **Install and import.** The code runs in Google Colab or any Python 3.11+ environment.
@@ -52,6 +62,7 @@ res.interpret()    # a reading of the numbers in words
 - **Two municipal maps share their geo IDs.** A loaded dataset knows its map; a table built by merging datasets does not, so pass `map="map343"` or `map="map339"` to the spatial functions (`geo.moran`, `geo.lisa`, `geo.map`, ...). The scale `"municipality"` no longer exists.
 - `sigma_convergence` compares the two SDG periods without fitting a trend. A dispersion trend needs three usable years; for methods that need longer series, use datasets such as `pop` or `ntl_viirs`.
 - **Long series have breaks.** The lights change satellite (a seam between 2011 and 2012 in `ntl_viirs`, between 2013 and 2014 in `ntl_dmsp`) and input (a step in January 2017). `geo.breaks(dataset)` lists the breaks; compare periods within one era (`first=2013` or `years=(2013, 2024)`), and do not ignore a `geo.BreakWarning`.
+- **Monthly data.** `geo.load("ntl_viirs_m", periods=["2013-12", "2024-12"])` picks months and `months=12` calendar months; two periods compared by default are the same calendar month. `geo.seasonality` and `geo.anomalies` work on monthly data only; `geo.annual` turns months into years. The reharmonized datasets name their columns with `_rh` (`ntl_mean_rh`): pass `variable_b=` to `geo.compare_series`.
 - `beta_convergence` and `sigma_convergence` take a variable in **levels** and log it themselves. `ln_ntl_mean` is already a logarithm: pass `ntl_mean` instead, with its zeros set to missing (`df["ntl_mean"].where(df["ntl_mean"] > 0)`), since the logarithm of zero does not exist and the functions refuse it.
 - Link tables by **code**, never by name: municipality names repeat across departments. `geo.link(table, scale="map343", on="<column>", key="ine_code")`. INE renumbered seven municipalities in 2024: use `key="ine_code_2024"` for codes of the 2024 census (NTL4Bolivia's `ine_mun_id`).
 - Use the vocabulary of the package: `variable`, `year`, `first` and `last`, `by`, `y` and `x`.

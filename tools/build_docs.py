@@ -189,12 +189,18 @@ def build_reference_notebooks() -> None:
 
 
 def build_home_notebook() -> None:
-    """The home page's first code box as a notebook of its own, with exactly that code: its Colab button opens it."""
+    """The home page's first code box as a notebook of its own, with exactly that code (one cell per call, so each
+    result shows): its Colab button opens it."""
     match = re.search(r"^```python\n(.*?)^```\s*$", (DOCS / "index.qmd").read_text(), flags=re.M | re.S)
     if match is None:
         raise SystemExit("docs/index.qmd has no ```python block for the home notebook")
-    cells = [{"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [],
-              "source": match.group(1).strip()}]
+    # the setup (installs, imports) in one cell, then one cell per call: Colab shows only a cell's last result
+    setup, calls = [], []
+    for line in match.group(1).strip().splitlines():
+        (setup if not calls and (line.startswith(("!", "import ", "from ")) or not line.strip()) else calls).append(line)
+    sources = ["\n".join(setup).strip()] + [line for line in calls if line.strip()]
+    cells = [{"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [], "source": source}
+             for source in sources if source]
     notebook = {"cells": cells, "nbformat": 4, "nbformat_minor": 5,
                 "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
                              "language_info": {"name": "python"}}}

@@ -42,8 +42,6 @@ website:
             file: articles/convergence.qmd
           - text: "Transitions and mobility"
             file: articles/transitions.qmd
-          - text: "Time series with breaks and monthly data"
-            file: articles/time-breaks.qmd
           - text: "Regional inequality"
             file: articles/inequality.qmd
           - text: "Regression, panel and spatial models"
@@ -54,6 +52,18 @@ website:
             file: articles/case-study-sdg.qmd
           - text: "Building your own indicators"
             file: articles/own-indicators.qmd
+          - text: "---"
+          - text: "Night-time lights"
+          - text: "Which dataset, which statistic"
+            file: articles/ntl-guide.qmd
+          - text: "Case study: the night-time lights"
+            file: articles/case-study-ntl.qmd
+          - text: "Night-time lights and development"
+            file: articles/ntl-development.qmd
+          - text: "Monthly lights: seasons and shocks"
+            file: articles/ntl-monthly.qmd
+          - text: "Time series with breaks and monthly data"
+            file: articles/time-breaks.qmd
       - text: "For AI / LLMs"
         file: use-with-llms.qmd
       - text: "Reference"
@@ -174,13 +184,22 @@ quartodoc:
     - title: Explore
       desc: >-
         A first look at any variable without using space: correlations, the highest
-        and lowest units, distributions, relationships and trends.
+        and lowest units, distributions, relationships, trends, and how closely two
+        series of the same quantity agree.
       contents:
         - correlation
         - extremes
         - distribution
         - scatter
         - trend
+        - compare_series
+    - title: Monthly data
+      desc: >-
+        The seasons of a monthly variable, and each month against the same month of
+        baseline years, to find shocks in time and on the map.
+      contents:
+        - seasonality
+        - anomalies
     - title: Maps and spatial dependence
       desc: >-
         Interactive maps (continuous, classed, side by side or of the change), spatial

@@ -110,6 +110,34 @@ The mean rose from 50.1 to 60.1, and 342 of the 343 municipalities ended higher 
 
 With two periods a trend is only two points joined by a line. The same function is more telling on datasets with many years, such as the night-time lights of `ntl_viirs`, every year from 1992 to 2024: `geo.trend("ntl_viirs", "ln_ntl_mean", first=2013)` keeps to one satellite era, for reasons `geo.breaks("ntl_viirs")` lists.
 
+### Seasons and shocks
+
+Monthly data add a question: when in the year is a variable high or low? `geo.seasonality()` divides each month by its unit's mean in the same year, so growth between years does not count as a season, and averages each calendar month over the years. Here is the night-time light of `ntl_viirs_m` since 2017:
+
+```{python}
+geo.seasonality("ntl_viirs_m", "ntl_mean", first=2017)
+```
+
+The typical municipality is brightest in November, at 109.0% of its yearly mean, and darkest in January, at 87.7%: a swing of 21.3 points. Unit by unit the peak falls most often in November (82 municipalities) and April (78).
+
+`geo.anomalies()` asks the other question: which months broke the usual pattern? It compares each month with the same calendar month in the three previous years (or in years you choose), so the seasons cancel out:
+
+```{python}
+geo.anomalies("ntl_viirs_m", "ntl_mean", first=2020)
+```
+
+From 2020 to 2024 the median municipality was below its baseline in only 6 of 60 months, as the lights grew. The deepest fall was February 2021 (−8.4%, with 61% of the municipalities below their own baseline); January 2023 stood furthest above it (+46.8%). [Monthly night-time lights: seasons and shocks](articles/ntl-monthly.qmd) reads these patterns, with the cloud and fire flags that explain part of them.
+
+### Two series of the same quantity
+
+When two sources measure the same thing, `geo.compare_series()` says how closely they agree, year by year: the correlation of the values, the rank correlation, and which units they rank most differently. The VIIRS-like and the DMSP-like lights since 2014, when both rest on VIIRS:
+
+```{python}
+geo.compare_series("ntl_viirs", "ntl_dmsp", "ntl_mean", first=2014)
+```
+
+They rank the municipalities broadly alike (a rank correlation of 0.84 on average, from 0.81 in 2014 to 0.87 in 2023), yet in an average year 40% of the municipalities are more than ten percentile points apart in the two rankings. The two are in different units (radiance and digital numbers), so only their rankings are compared. [Night-time lights: which dataset, which statistic](articles/ntl-guide.qmd) uses this to choose between the six datasets of lights.
+
 ## 7. On the map
 
 None of the steps above used the location of the municipalities. `geo.map()` does. By default it draws the last year on a continuous colour scale:
@@ -150,4 +178,5 @@ The maps suggest that high and low values are not scattered at random, and the l
 
 - **[Analyze](analyze.qmd)** answers those questions with the same panel: spatial dependence, convergence, transitions, inequality and regression.
 - **[Exploring the data](articles/exploring.qmd)** uses the functions of this page to answer questions about multidimensional poverty, and lists the pitfalls of these data.
-- **[Function reference](reference/index.qmd)**: every option of `describe`, `distribution`, `extremes`, `correlation`, `scatter`, `trend` and `map`.
+- **[Night-time lights: which dataset, which statistic](articles/ntl-guide.qmd)** and **[Monthly night-time lights](articles/ntl-monthly.qmd)**: the exploration of the lights, their seasons and their shocks.
+- **[Function reference](reference/index.qmd)**: every option of `describe`, `distribution`, `extremes`, `correlation`, `scatter`, `trend`, `seasonality`, `anomalies`, `compare_series` and `map`.

@@ -54,6 +54,7 @@ Every analysis function takes a dataset id or a table with a `geo_id` column, fi
 | What data are there, and what do they mean? | `datasets`, `search`, `info`, `dictionary`, `reference_years`, `cite` |
 | Load them, with names, boundaries and coarser scales | `load`, `units`, `boundaries`, `change`, `aggregate`, `combine` |
 | What does a variable look like? | `describe`, `distribution`, `extremes`, `correlation`, `scatter`, `trend` |
+| When in the year is it high, which months broke the pattern, do two sources agree? | `seasonality`, `anomalies`, `compare_series` |
 | Is it clustered in space, and where? | `map`, `weights`, `connectivity`, `moran`, `lisa` |
 | Are the units that started lower catching up? | `beta_convergence`, `sigma_convergence`, `convergence_clubs` |
 | Who moved, and do neighbours matter? | `rank_mobility`, `lisa_transitions`, `transitions`, `spatial_transitions` |
@@ -66,7 +67,7 @@ The [articles](https://quarcs-lab.github.io/geo4bolivia/articles/) take one ques
 
 ## The data
 
-The package reads the observatory's published files from [quarcs-lab/gdo4bolivia](https://github.com/quarcs-lab/gdo4bolivia); `ref="v0.10.0"` freezes them at a release.
+The package reads the observatory's published files from [quarcs-lab/gdo4bolivia](https://github.com/quarcs-lab/gdo4bolivia); `ref="v0.11.0"` freezes them at a release.
 
 | Dataset | What | Units and years |
 | --- | --- | --- |
@@ -106,7 +107,7 @@ uv run python tools/build_docs.py    # documentation site, into docs/_site
 
 ## Cite
 
-Mendez, C. (2026). *geo4bolivia: spatial data science for Bolivia's subnational development data* (version 0.10.0). <https://quarcs-lab.github.io/geo4bolivia/>
+Mendez, C. (2026). *geo4bolivia: spatial data science for Bolivia's subnational development data* (version 0.11.0). <https://quarcs-lab.github.io/geo4bolivia/>
 
 Please also cite the sources of the datasets you use (`geo.cite(dataset)`).
 

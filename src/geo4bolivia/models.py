@@ -585,15 +585,21 @@ def _read_regression(result: RegressionResult) -> str:
     path = tidy[tidy["term"] == focus]
     if n_models > 1 and len(path) > 1:
         steps = ", ".join(f"({int(m)}) {fmt_num(e)}" for m, e in zip(path["model"], path["estimate"], strict=True))
-        first, final = float(path["estimate"].iloc[0]), float(path["estimate"].iloc[-1])
-        if first * final < 0:
+        values = path["estimate"].to_numpy(dtype=float)
+        first, size = values[0], np.abs(values)
+        tol = 0.1 * abs(first)              # steps smaller than a tenth of the first do not set a direction
+        steps_up, steps_down = np.diff(size) > tol, np.diff(size) < -tol
+        if (np.sign(values[values != 0]) != np.sign(first)).any():
             move = "It changes sign"
-        elif abs(final) < 0.8 * abs(first):
-            move = "It shrinks"
-        elif abs(final) > 1.25 * abs(first):
-            move = "It grows"
-        else:
+        elif ((size >= 0.8 * abs(first)) & (size <= 1.25 * abs(first))).all():
             move = "It is stable"
+        elif not steps_up.any():
+            move = "It shrinks"
+        elif not steps_down.any():
+            move = "It grows"
+        else:                               # down then up, or up then down: name the range, not a direction
+            move = (f"It does not move in one direction, ranging from {fmt_num(values[np.argmin(size)])} to "
+                    f"{fmt_num(values[np.argmax(size)])}")
         lines += ["", f"Across the models, the coefficient on **{labels.get(focus, focus)}** is {steps}. {move}: a "
                       "coefficient that moves when regressors or fixed effects are added was partly picking up what "
                       "they measure; one that stays put does not depend on them."]

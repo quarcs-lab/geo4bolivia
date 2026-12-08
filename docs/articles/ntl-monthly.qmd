@@ -1,0 +1,361 @@
+---
+title: "Monthly night-time lights: seasons and shocks"
+description: "What only months show: the yearly cycle of night-time light in Bolivia's municipalities, the clouds and fires that go with it, and the months that fell below the usual, with geo.seasonality and geo.anomalies."
+image: ../images/thumbs/ntl-monthly.webp
+image-alt: "A small town on the plains of Beni at night in the dry season: warm street lights and a lit plaza, the orange glow of distant grass fires under a haze of smoke on one horizon, and a bank of rain clouds on the other"
+---
+
+```{=html}
+<div class="try-banner">
+  <p>✨ <strong>Run this page yourself</strong>: nothing to install on your computer.</p>
+  <a class="g4-btn g4-btn--colab" href="https://colab.research.google.com/github/quarcs-lab/geo4bolivia/blob/main/notebooks/ntl-monthly.ipynb" target="_blank" rel="noopener">▶ Open in Colab</a>
+</div>
+```
+
+A year of night-time light hides a cycle. Some months are brighter than others in most municipalities, in some places much more than in others, and a few months fall well below what the same month usually shows. Yearly data average all of this away. This article works with NTL4Bolivia's monthly night-time lights, `ntl_viirs_m`, to ask four questions:
+
+| Question | Function |
+| --- | --- |
+| When in the year is a municipality brightest, and by how much? | `geo.seasonality` |
+| Do clouds and fires go with the seasons? | the dataset's flags |
+| Which months fell below the usual, and where? | `geo.anomalies` |
+| How much did light grow, measured from months? | `geo.change`, `geo.annual`, `geo.compare_series` |
+
+`ntl_viirs_m` has one row per municipality and month, for the 343 municipalities and indigenous territories of `map343`, from April 1992 to December 2024. Its months join two satellite eras at a seam in April 2012, and the source changed its input in January 2017. [Time series with breaks and monthly data](time-breaks.qmd) explains how to load months, how the package treats these breaks and why months should be compared with the same calendar month; this article uses that and does not repeat it. Most of it stays in the VIIRS era, from 2013, the first complete VIIRS year.
+
+```{python}
+#| eval: false
+!pip install -q geo4bolivia
+```
+
+The functions warn with Python's `warnings`, and this page hides warnings, so a small helper prints them where they matter. One table holds the two headline statistics and two flags for every month, with each municipality's department:
+
+```{python}
+import warnings
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import geo4bolivia as geo
+
+
+def warned(call, *args, **kwargs):
+    """Run a call and print the warnings it raises (this page hides them)."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = call(*args, **kwargs)
+    for w in caught:
+        print(f"{w.category.__name__}: {w.message}\n")
+    return result
+
+
+monthly = geo.load("ntl_viirs_m", groups=["department"],
+                   variables=["ntl_mean", "ntl_pw", "ln_ntl_mean",
+                              "flag_obs_gap", "flag_fire"])
+```
+
+- **`ntl_mean`**, the mean light over a municipality's land: every pixel counts once, and a dark pixel counts as 0.
+- **`ntl_pw`**, brightness where people live: each pixel weighted by the people who live in it (WorldPop, 2024), so empty land does not count.
+- **`flag_obs_gap`** and **`flag_fire`** mark a month in which clouds hid, or fires produced, more than a tenth of the unit's light (section 2).
+
+## 1. When in the year is light highest?
+
+`geo.seasonality()` divides each month by the municipality's mean in the same calendar year, which gives an index where 100 is an average month, and averages the index of each calendar month over the years. Dividing within each year keeps growth from one year to the next out of the seasons, and so does a break between two years, such as the step of January 2017: the function warns only about a break inside a calendar year.
+
+```{python}
+seasons = warned(geo.seasonality, monthly, "ntl_mean", first=2013)
+seasons
+```
+
+The typical municipality's light over land is lowest in **January**, 86.8% of its yearly mean, and highest in **October**, 107.6%: a swing of 20.8 points between the two months, as the median across 340 municipalities. The other three have no complete year with some light. The band is the interquartile range, the middle half of the municipalities, and it is wide: unit by unit, the peak falls most often in October (68 municipalities) and November (57), and the median municipality swings 32.3 points between its highest and its lowest month.
+
+### Light over land, and brightness where people live
+
+[Time breaks](time-breaks.qmd#seasons-and-flags) found the country's light highest in August. The country's value adds up every pixel, so its season is that of the brightest places; the profile above is that of a typical municipality. Brightness where people live has a cycle of its own:
+
+```{python}
+people = geo.seasonality(monthly, "ntl_pw", first=2013)
+profiles = pd.concat([
+    seasons.df.assign(statistic="Mean light over land (ntl_mean)"),
+    people.df.assign(statistic="Brightness where people live (ntl_pw)"),
+])
+px.line(profiles, x="month", y="index", color="statistic", markers=True,
+        labels={"index": "Index (100 = the unit's yearly mean)",
+                "month": "Month"},
+        title="The typical municipality's year, 2013–2024")
+```
+
+```{python}
+profiles.pivot(index="statistic", columns="month", values="index").round(1)
+```
+
+Where people live, the cycle is deeper and simpler: from 82.3 in January to 113.5 in August, a swing of 31.3 points, with every month from January to March below 86 and every month from June to August above 107. Light over land, which includes fields, forest and empty land, is lowest around the turn of the year (94.7 in December, 86.8 in January), has a second, shallower low from May to July (97 to 98), and is highest later, from August to November (105.0 to 107.6).
+
+### By department
+
+```{python}
+by_department = geo.seasonality(monthly, "ntl_mean", by="department",
+                                first=2013)
+by_department
+```
+
+```{python}
+(by_department.df.pivot(index="department", columns="month", values="index")
+ .round(0))
+```
+
+- **Pando** has the widest year, 49.7 points between its typical municipality's highest and lowest months: 70 in February and 120 in September.
+- **Chuquisaca** has the narrowest, 16.1 points.
+- **Beni, La Paz and Cochabamba** follow the typical municipality's shape: lowest in January (84 to 86) and highest in October (108 to 113).
+- **Oruro and Potosí**, on the Altiplano, have a second high in February (108 and 105), the month in which Pando and Beni are near their lowest.
+
+### Where the peak falls
+
+`seasons.units` has each municipality's peak month and swing. Grouped in four seasons of three months and drawn on SDSN Bolivia's boundaries (simplified to about a kilometre, which is enough for a national map and keeps the figure light):
+
+```{python}
+season_of = {12: "Dec–Feb", 1: "Dec–Feb", 2: "Dec–Feb", 3: "Mar–May",
+             4: "Mar–May", 5: "Mar–May", 6: "Jun–Aug", 7: "Jun–Aug",
+             8: "Jun–Aug", 9: "Sep–Nov", 10: "Sep–Nov", 11: "Sep–Nov"}
+peaks = seasons.units.assign(peak=seasons.units["peak_month"].map(season_of))
+gdf = geo.boundaries("map343").merge(peaks[["geo_id", "peak", "amplitude"]])
+gdf["geometry"] = gdf.simplify(0.01)
+px.choropleth_map(gdf, geojson=gdf.geometry, locations=gdf.index, color="peak",
+                  hover_name="name", center={"lat": -16.3, "lon": -64}, zoom=4,
+                  category_orders={"peak": ["Dec–Feb", "Mar–May", "Jun–Aug",
+                                            "Sep–Nov"]},
+                  labels={"peak": "Brightest season"},
+                  title="When each municipality is brightest, 2013–2024")
+```
+
+```{python}
+where = peaks.merge(monthly[["geo_id", "department"]].drop_duplicates())
+pd.crosstab(where["department"], where["peak"], margins=True)
+```
+
+Of the 340 municipalities, 156 are brightest from September to November and 100 from June to August; 46 peak from March to May and 38 from December to February. The late peak is most common in La Paz (51 of 87 municipalities), Cochabamba (24 of 48) and Santa Cruz (29 of 56). The 38 municipalities brightest in the rainy months are spread across the highlands, nine each in Oruro and Potosí.
+
+## 2. Clouds and fires
+
+Two of the dataset's flags mark months in which part of the light is not settlements:
+
+- **`flag_obs_gap`**: more than a tenth of the unit's usual light fell on pixels that the satellite did not see under a clear sky that month. The source records such pixels as 0, so the month reads darker than it was. The flag exists from April 2012.
+- **`flag_fire`**: more than a tenth of the unit's light that month fell on pixels where NASA's FIRMS detected an active fire. The source does not remove fires, so part of that light is burning. The flag exists from November 2000.
+
+The share of municipality-months flagged, by department, in the rainy months for clouds and in the driest months for fires, 2013–2024:
+
+```{python}
+viirs_era = monthly[monthly["year"] >= 2013]
+rainy = viirs_era[viirs_era["month"].isin([1, 2, 3])]
+dry = viirs_era[viirs_era["month"].isin([8, 9, 10])]
+pd.DataFrame({
+    "clouds, Jan–Mar": rainy.groupby("department")["flag_obs_gap"].mean(),
+    "fires, Aug–Oct": dry.groupby("department")["flag_fire"].mean(),
+}).round(3)
+```
+
+Both flags are mostly a matter of the lowlands. Clouds hide the light in 29.3% of Pando's municipality-months from January to March, in 16.0% of Beni's and in about a tenth of those of La Paz and Cochabamba, against 1.7% in Oruro. Fires mark a quarter of Pando's municipality-months from August to October (25.0%), 22.8% of Beni's and 19.9% of Santa Cruz's, against 0.5% in Potosí. Pando, the department with the widest season, has the most flagged months of both kinds.
+
+How much of the seasonal cycle is in the flagged months? The same index, computed only on years in which a municipality has no flagged month. Setting the flagged months to missing does it, because `seasonality` keeps only complete years; `min_years=3` asks for at least three such years:
+
+```{python}
+flagged = (monthly["flag_obs_gap"] == 1) | (monthly["flag_fire"] == 1)
+unflagged = monthly.copy()
+unflagged["ntl_mean"] = unflagged["ntl_mean"].mask(flagged)
+clean = geo.seasonality(unflagged, "ntl_mean", first=2013, min_years=3)
+print(clean.n_units, "units;", clean.n_left_out, "left out")
+pd.DataFrame({"all months": seasons.df.set_index("month")["index"],
+              "years without a flagged month": clean.df.set_index("month")["index"]
+              }).round(1).T
+```
+
+280 municipalities have three such years. Without the flagged months, February and March no longer dip (102.3 and 99.8, against 95.9 and 95.8), and August and September are a little lower (102.1 and 104.3, against 105.0 and 105.7): that is the part of the cycle that goes with clouds and fires. The rest stays. January is still the darkest month (87.8) and October the brightest (106.7), and the swing is 18.9 points instead of 20.8. The flags mark only the months above their threshold, and the years kept are not a random sample (municipalities that are often flagged lose most of theirs), so this is a bound on the flags' part, not a measure of it. Monthly composites have seasonal patterns of their own, from vegetation, snow and the atmosphere as well as from human activity (Levin, 2017); the two flags cover two of these sources.
+
+## 3. Months below the usual
+
+A seasonal cycle makes every January look like a fall. `geo.anomalies()` compares each month with **the same calendar month** in baseline years, so the seasons cancel and what is left is a departure from the usual. The baseline here is 2017–2019, the three years after the step of January 2017 and before 2020, so no comparison crosses a break. The statistic is brightness where people live, and the measure is 100 × the difference of the logarithms, close to a percentage change when it is small: −22.4 is about 20% below the baseline, and −100 about 63% below.
+
+```{python}
+shock = geo.anomalies(monthly, "ntl_pw", baseline=(2017, 2019), first="2020-01")
+shock
+```
+
+```{python}
+shock.summary.pivot(index="year", columns="month", values="median").round(1)
+```
+
+And the share of the municipalities below their baseline:
+
+```{python}
+shock.summary.pivot(index="year", columns="month", values="share_below").round(2)
+```
+
+Each cell is the median municipality's anomaly in that month. A fixed baseline also holds growth since 2017–2019, so later years drift above zero; what stands out is a run of months below it:
+
+- **August to October 2020**: −14.7, −16.1 and −14.4, with 74% to 82% of the municipalities below their baseline.
+- **January and February 2021**: −22.4 and −21.3, the deepest months of the five years, with 70% of the municipalities below in January.
+- **The recovery**: from May to November 2021 the median is within six points of zero, December 2021 falls again (−12.4), every month of 2022 is above zero and every month of 2023 is 13.5 or more above it.
+
+The dip does not coincide with the first months of the COVID-19 pandemic: March to May 2020 are 17.9, 7.5 and 10.4 above the baseline. The two dry-season months and the two rainy-season months can also be flags. The same medians over every municipality, and over the unflagged municipality-months only:
+
+```{python}
+around = (shock.df.merge(monthly[["geo_id", "year", "month", "flag_obs_gap",
+                                  "flag_fire"]])
+          .query("(year == 2020 and month in [8, 9, 10]) or "
+                 "(year == 2021 and month in [1, 2])"))
+around["unflagged"] = (around["flag_obs_gap"] == 0) & (around["flag_fire"] == 0)
+pd.DataFrame({
+    "all": around.groupby(["year", "month"])["anomaly"].median(),
+    "unflagged only": around[around["unflagged"]]
+                      .groupby(["year", "month"])["anomaly"].median(),
+    "share flagged": 1 - around.groupby(["year", "month"])["unflagged"].mean(),
+}).round(2)
+```
+
+The fall of August to October 2020 is the same without the flagged months (−14.5, −15.0 and −15.8). The fall of early 2021 is partly clouds: February 2021 has the most flagged municipality-months (22%), and without them its median is −8.5 instead of −21.3. January 2021 stays far below (−17.2).
+
+### Where
+
+With `by=`, the medians are per department:
+
+```{python}
+dip = geo.anomalies(monthly, "ntl_pw", baseline=(2017, 2019), by="department",
+                    first="2020-08", last="2021-02")
+(dip.summary.assign(month=lambda d: d["year"].astype(str) + "-"
+                    + d["month"].astype(str).str.zfill(2))
+ .pivot(index="department", columns="month", values="median").round(1))
+```
+
+From August to October 2020 the typical municipality of every department was below its baseline, from −4.0 (Tarija, September) to −42.9 (Beni, September). Most departments were back near zero in November and December. Early 2021 is less even: in January, Cochabamba's median is −79.7 while Beni's and Pando's are above their baselines, and in February Pando's is −173.4, a month in which clouds cover much of the lowlands. Pando and Tarija have few municipalities, so their medians move a lot from one month to the next.
+
+`period=` maps one month: September 2020, the month in which the most municipalities were below their baseline.
+
+```{python}
+september = geo.anomalies(monthly, "ntl_pw", baseline=(2017, 2019),
+                          period="2020-09", first="2020-01")
+september
+```
+
+278 of 338 municipalities were below their baseline, with a median of −16.1. The largest falls, of 126.6 to 142.5, are in Yunguyo del Litoral, Guanay and Nueva Esperanza: a fall of 142.5 is about three quarters below the baseline. Light in September 2020 was lower than usual across most of the country, not in a few places.
+
+### Clouds, fires and anomalies
+
+Does a flagged month read differently from the usual? The anomalies of light over land against the same baseline, 2020–2024, by type of municipality-month:
+
+```{python}
+land = geo.anomalies(monthly, "ntl_mean", baseline=(2017, 2019), first=2020)
+flags = land.df.merge(monthly[["geo_id", "year", "month", "flag_obs_gap",
+                               "flag_fire"]])
+flags["month type"] = np.select(
+    [flags["flag_obs_gap"] == 1, flags["flag_fire"] == 1],
+    ["clouds hid the light", "fire light"], "neither flag")
+summary = flags.groupby("month type")["anomaly"].describe()
+summary[["count", "25%", "50%", "75%"]].round(1)
+```
+
+The 749 municipality-months in which clouds hid the light have a median anomaly of −9.7, against 27.0 for the 18,532 months with neither flag, and a quarter of them are 76 or more below their baseline: those months read dark because the satellite did not see them. The 1,037 fire months have a median of 30.5, a little above the unflagged months. Both comparisons mix places and seasons (clouds and fires are lowland and seasonal), so they describe the flagged months, not the effect of a cloud or a fire.
+
+## 4. How much did light grow, December to December?
+
+Growth from months should compare the same calendar month. `geo.change()` does it, and warns when the two months lie on two sides of a break. December 2013 and December 2017 to December 2024, in the original monthly dataset and in the reharmonized one, `ntl_viirs_m_rh`, which subtracts an offset from every pixel from January 2017 to reduce the step:
+
+```{python}
+rows = []
+for dataset, variable in [("ntl_viirs_m", "ln_ntl_mean"),
+                          ("ntl_viirs_m_rh", "ln_ntl_mean_rh")]:
+    panel = geo.load(dataset, variables=variable, months=12)
+    for first in ("2013-12", "2017-12"):
+        print(f"{dataset}, from {first}:")
+        change = warned(geo.change, panel, variable, first=first, last="2024-12")
+        growth = change[f"{variable}_change"].dropna()
+        years = 2024 - int(first[:4])
+        rows.append({"dataset": dataset, "from": first, "units": len(growth),
+                     "median change": growth.median(),
+                     "per year": growth.median() / years,
+                     "share rising": (growth > 0).mean()})
+pd.DataFrame(rows).round(3)
+```
+
+From December 2013 the median municipality's light over land grew 1.147 log points, 0.104 a year, and 96.4% of the municipalities grew. From December 2017 it grew 0.464, 0.066 a year, and 86.0% grew. The two windows warn differently: the first crosses the step of January 2017, which lifted dim municipalities most, so part of its faster pace is the step. The reharmonized series reduces it (0.091 a year from December 2013) without removing it, which is why that comparison still warns. From December 2017, on the same side of the step, the two series agree more closely (0.066 and 0.072 a year).
+
+## 5. Months or years?
+
+`geo.annual()` averages the months into years. Its yearly means rank the municipalities as the yearly dataset, `ntl_viirs`, does; `geo.compare_series()` measures that year by year:
+
+```{python}
+yearly = geo.annual(monthly, ["ntl_mean"], min_months=12)
+agree = geo.compare_series(yearly, "ntl_viirs", "ntl_mean", first=2013,
+                           names=("annual() of the months", "ntl_viirs"))
+agree
+```
+
+The rank correlation is 1.00 in every year from 2013 to 2024, and the municipality ranked most differently, Guayaramerín, is two percentile points apart in the two rankings. Their levels differ a little: the mean of `ntl_viirs` is 1.01 times that of the yearly means of the months on average, and 1.06 times in 2024. As [Time breaks](time-breaks.qmd#from-months-to-years) shows, the source recalibrated its yearly composites, so the months do not average exactly to them: use one or the other in a series, not both.
+
+For growth, the question is how much a single month says. Growth from 2017 to 2024 per municipality, measured three ways:
+
+```{python}
+viirs = geo.load("ntl_viirs", variables="ntl_mean", years=[2017, 2024])
+decembers = monthly[monthly["month"] == 12]
+growth = {}
+for name, table in [("Decembers", decembers), ("annual() of the months", yearly),
+                    ("ntl_viirs", viirs)]:
+    wide = table[table["year"].isin([2017, 2024])].pivot(
+        index="geo_id", columns="year", values="ntl_mean")
+    wide = wide[(wide > 0).all(axis=1)]
+    growth[name] = np.log(wide[2024] / wide[2017])
+growth = pd.DataFrame(growth).dropna()
+print(len(growth), "units")
+growth.describe().loc[["50%", "mean", "std"]].round(3)
+```
+
+```{python}
+growth.corr().round(3)
+```
+
+Over the same 336 municipalities, the median growth is 0.464 log points from the two Decembers, 0.491 from the yearly means of the months and 0.526 from `ntl_viirs`. The yearly means and the yearly dataset agree almost perfectly on who grew more (a correlation of 0.997). The Decembers agree less (0.895), and their growth varies more from one municipality to another (a standard deviation of 0.659 log points, against 0.577 and 0.580): one month carries its own clouds, fires and noise. Months are for what only months show, the seasons and the shocks; for growth, the yearly series are steadier.
+
+## What we found
+
+All of these are associations between measured quantities.
+
+- **Light has a yearly cycle.** The typical municipality's light over land is lowest in January (86.8% of its yearly mean) and highest in October (107.6%). Brightness where people live has a deeper and simpler cycle, from 82.3 in January to 113.5 in August.
+- **The cycle differs by place.** Pando swings 49.7 points between its highest and lowest months, Chuquisaca 16.1. Most municipalities are brightest from September to November (156 of 340) or from June to August (100); Oruro and Potosí have a second high in February.
+- **Clouds and fires are lowland and seasonal.** Clouds hide the light in 29.3% of Pando's municipality-months from January to March; fires mark a fifth to a quarter of those of Pando, Beni and Santa Cruz from August to October. Without the flagged months, the dips of February and March disappear, and January remains the darkest month.
+- **A dip in 2020 and early 2021.** Against the same months of 2017–2019, brightness where people live fell 14 to 16 log points in the median municipality from August to October 2020, in every department and without the flagged months too, and 22 in January 2021. It does not coincide with the first months of the COVID-19 pandemic. Light recovered from mid-2021 and was well above the baseline by 2023.
+- **Growth from months.** From December 2017 to December 2024, the median municipality's light over land grew 0.464 log points; from December 2013, 1.147, a pace inflated by the step of January 2017. Growth from a single month varies more than growth from yearly values.
+
+## What this does not show
+
+- **Why.** Nothing here says what lit or dimmed a municipality in a given month. The dip of late 2020 lines up with neither flag nor the first months of the pandemic, and these data alone cannot say what it was.
+- **Settlement light alone.** The monthly composites behind the data keep only cloud-free observations (Elvidge et al., 2017); the source does not remove fires, and it records as 0 the pixels that were not seen under a clear sky. The flags mark the months above their thresholds, not every month in which clouds or fires matter.
+- **The reconstructed months.** Before April 2012 the months are reconstructed from DMSP images, and many repeat another month of the same year exactly (`flag_repeat_months`, in time breaks). This article stays in the VIIRS era for that reason.
+- **Small numbers.** In a municipality with a few lights, one month can be several times or a fraction of another; medians across municipalities are more stable than any one of them, and the median of a department with few municipalities moves from month to month.
+- **The baseline.** Anomalies against 2017–2019 hold growth since then. Another baseline (`baseline=3`, the three previous years) gives other numbers for the same months.
+
+## In short
+
+- `geo.seasonality()` gives the yearly cycle of a monthly variable: each month against its unit's mean in the same year, with each unit's peak month and swing in `.units`. It warns only about a break inside a calendar year.
+- `geo.anomalies()` compares each month with the same calendar month of baseline years: a fixed span, `(2017, 2019)`, or the previous years, `baseline=3`. `by=` gives the medians per group, `period=` a map of one month, and `crosses_break` marks a comparison across a break.
+- The dataset's flags, `flag_obs_gap` and `flag_fire`, say which months to read with care.
+- For growth, compare the same calendar month, on the same side of a break, or use yearly values; `geo.compare_series()` shows how closely two series agree year by year.
+
+## Where next
+
+- **[Time series with breaks and monthly data](time-breaks.qmd)**: loading months, the breaks of the series, and what the functions do at a break.
+- **[Night-time lights: which dataset, which statistic](ntl-guide.qmd)**: the six datasets of NTL4Bolivia and how to choose among them.
+- **[Case study: Bolivia's night-time lights, 1992–2024](case-study-ntl.qmd)**: levels, growth, convergence and inequality of the yearly lights.
+- **[Night-time lights and development](ntl-development.qmd)**: how the lights go with poverty, population and the Sustainable Development Index.
+
+## References
+
+### Data and methods
+
+- Mendez, C. (2026). [NTL4Bolivia: The Subnational Nighttime Lights Atlas of Bolivia](https://doi.org/10.5281/zenodo.24919719) (version 2.2). Nagoya University. The monthly datasets, with their documentation of the seam, the step and the flags.
+- Cheng, H., Geng, M., Li, X., Li, S., Zhao, M., Lin, C., Wang, J., Gong, P., & Zhou, Y. (2026). [A temporally consistent global 500 m-resolution monthly VIIRS-like nighttime light dataset (1992–2024)](https://doi.org/10.5194/essd-18-3449-2026). *Earth System Science Data*, 18(5), 3449–3479. The monthly VIIRS-like light behind `ntl_viirs_m` and `ntl_viirs_m_rh`.
+- Elvidge, C. D., Baugh, K., Zhizhin, M., Hsu, F. C., & Ghosh, T. (2017). [VIIRS night-time lights](https://doi.org/10.1080/01431161.2017.1342050). *International Journal of Remote Sensing*, 38(21), 5860–5879. The monthly VIIRS composites and their cloud-free coverage, from which `flag_obs_gap` is computed.
+- Giglio, L., Schroeder, W., & Justice, C. O. (2016). [The collection 6 MODIS active fire detection algorithm and fire products](https://doi.org/10.1016/j.rse.2016.02.054). *Remote Sensing of Environment*, 178, 31–41. The active-fire detections of NASA's FIRMS, from which `flag_fire` is computed.
+- Levin, N. (2017). [The impact of seasonal changes on observed nighttime brightness from 2014 to 2015 monthly VIIRS DNB composites](https://doi.org/10.1016/j.rse.2017.03.003). *Remote Sensing of Environment*, 193, 150–164. Why monthly brightness has seasons that are not all human activity.
+- Román, M. O., Wang, Z., Sun, Q., Kalb, V., Miller, S. D., Molthan, A., et al. (2018). [NASA's Black Marble nighttime lights product suite](https://doi.org/10.1016/j.rse.2018.03.017). *Remote Sensing of Environment*, 210, 113–143. The corrections a daily and monthly product needs (moonlight, clouds, snow, the atmosphere, seasonal vegetation), and what is left without them.
+
+### Research applications
+
+- Elvidge, C. D., Ghosh, T., Hsu, F.-C., Zhizhin, M., & Bazilian, M. (2020). [The dimming of lights in China during the COVID-19 pandemic](https://doi.org/10.3390/rs12172851). *Remote Sensing*, 12(17), 2851. Monthly VIIRS composites compared with the same months of earlier years to measure a shock, the method of `geo.anomalies`, in another country.

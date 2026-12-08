@@ -24,6 +24,13 @@ body::before {
 }
 .navbar .dropdown-menu {
   --bs-dropdown-link-active-bg: #{$teal-700};
+  .dropdown-header {
+    color: $g4-link;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
 }
 .nav-footer {
   border-top: 1px solid rgba(90, 214, 198, 0.35);

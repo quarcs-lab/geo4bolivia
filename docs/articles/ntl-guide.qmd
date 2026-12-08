@@ -1,0 +1,414 @@
+---
+title: "Night-time lights: which dataset, which statistic"
+description: "How to choose among NTL4Bolivia's six night-time light datasets: VIIRS-like or DMSP-like, original or reharmonized, which statistic, which window of years, which scale and which file."
+image: ../images/thumbs/ntl-guide.webp
+image-alt: "A night market stall in a Bolivian town: six brass and glass lanterns glowing in turquoise, rose and sand above a table of folded aguayo textiles"
+---
+
+```{=html}
+<div class="try-banner">
+  <p>✨ <strong>Run this page yourself</strong>: nothing to install on your computer.</p>
+  <a class="g4-btn g4-btn--colab" href="https://colab.research.google.com/github/quarcs-lab/geo4bolivia/blob/main/notebooks/ntl-guide.ipynb" target="_blank" rel="noopener">▶ Open in Colab</a>
+</div>
+```
+
+NTL4Bolivia publishes night-time lights for Bolivia's 343 municipalities in six datasets, each with dozens of statistics over 33 years. Most questions need one series, one statistic and one window of years. This guide makes those choices with the package, and takes each recommendation from NTL4Bolivia's own data guides and evaluation:
+
+1. What does NTL4Bolivia publish?
+2. VIIRS-like or DMSP-like light?
+3. The original series or the reharmonized one?
+4. Which statistic?
+5. What happens where a unit is dark?
+6. Which window of years?
+7. Municipalities, departments or the country?
+8. Which file?
+
+It ends with a decision table. [Time series with breaks and monthly data](time-breaks.qmd) explains how the breaks work and how the functions warn about them. This article puts them to use.
+
+```{python}
+#| eval: false
+!pip install -q geo4bolivia
+```
+
+```{python}
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import geo4bolivia as geo
+```
+
+## 1. NTL4Bolivia in a paragraph
+
+NTL4Bolivia, the Subnational Nighttime Lights Atlas of Bolivia (Mendez, 2026), computes zonal statistics of two global night-light series over the 343 units of SDSN Bolivia's 2025 municipal map:
+
+- the **VIIRS-like** light of Cheng et al. (2026);
+- the **DMSP-like** light of Chiovelli et al. (2026).
+
+It covers every year from 1992 to 2024 and every month from April 1992. Each series joins two satellite eras. Each also comes in two forms: the original series, and a reharmonized one whose first era is rescaled, unit by unit, onto the scale of the second. The observatory publishes six of NTL4Bolivia's datasets:
+
+```{python}
+cat = geo.datasets()
+ntl = cat[cat["dataset"].str.startswith("ntl_") & (cat["scale"] == "map343")]
+ntl[["dataset", "title", "frequency", "years", "variables"]]
+```
+
+Four datasets are annual and two are monthly. All six are on `map343`, and the departments and the country have their own values (section 7). `geo.info("ntl_viirs")` prints the documentation of a dataset: its description, coverage, breaks, license and sources. `geo.cite()` gives its citation, with the original sources first:
+
+```{python}
+print(geo.cite("ntl_viirs"))
+```
+
+## 2. VIIRS-like or DMSP-like?
+
+The two series measure the same light with different instruments, units and pixels. The details come from each dataset's data guide (`DATA_GUIDE.md`, §1):
+
+| | VIIRS-like (`ntl_viirs`) | DMSP-like (`ntl_dmsp`) |
+| --- | --- | --- |
+| Source | Cheng et al. (2026) | Chiovelli et al. (2026) |
+| Unit | radiance, nW/cm²/sr | digital numbers (DN) |
+| Pixel | 15″, about 464 m | 30″, about 928 m |
+| Era 1 | 1992–2011, reconstructed from DMSP | 1992–2013, DMSP-OLS |
+| Era 2 | 2012–2024, VIIRS | 2014–2024, derived from VIIRS |
+| Statistics | 91 | 99 |
+
+Because the units differ, their levels cannot be compared, only their ranks and correlations. `geo.compare_series()` compares them year by year:
+
+```{python}
+two = geo.compare_series("ntl_viirs", "ntl_dmsp", "ntl_mean",
+                         names=("VIIRS-like", "DMSP-like"))
+two
+```
+
+The two series rank the municipalities much alike, and they agree more over time. The yearly rank correlation is 0.80 on average: it starts at 0.62 in 1992 and reaches 0.87 in the last years. The correlation of their logarithms (among units lit in both) averages 0.93. Still, in an average year 47% of the municipalities sit more than ten percentile points apart in the two rankings. `two.units` lists the units ranked most differently first:
+
+```{python}
+two.units.head(6)
+```
+
+`rank_gap` is the mean difference in percentile points (negative where DMSP-like ranks the unit lower), and `abs_gap` the mean of its absolute value over the years. Entre Ríos (Cochabamba) ranks 67 points lower in the DMSP-like series. San Pedro (Pando) ranks 43 points higher.
+
+Where do the two series part? NTL4Bolivia sorts the units into five fifths of brightness (`fifth` in the reharmonized datasets, from the population-weighted mean of 2009–2011). Here are each fifth's median gap and the share of its unit-years at 0 in the DMSP-like series:
+
+```{python}
+fifth = geo.load("ntl_viirs_rh", years=2011, variables=["fifth"])
+fifth = fifth[["geo_id", "fifth"]]
+gaps = two.units.merge(fifth, on="geo_id")
+dmsp = geo.load("ntl_dmsp", variables="ntl_mean").merge(fifth, on="geo_id")
+dmsp["dark"] = dmsp["ntl_mean"] == 0
+by_fifth = gaps.groupby("fifth")["abs_gap"].median().to_frame()
+by_fifth.join(dmsp.groupby("fifth")["dark"].mean()).round(2)
+```
+
+The two series agree on the brightest municipalities: the median gap of the brightest fifth is 2.3 percentile points. It is 9.7 in the fourth fifth and 12.7 to 15.0 in the three dimmer ones. In the DMSP-like series, the plain mean is 0 in 95% of the unit-years of the darkest fifth and in 71% of the second. Over all units it is 0 in 44.0% of unit-years, against 3.7% for the VIIRS-like series (section 5). A municipality that is dark in one series and faintly lit in the other can move a long way in the ranking.
+
+**Which one?** NTL4Bolivia's evaluation (`evaluation/RECOMMENDATION.md`) recommends the VIIRS-like plain mean, `ntl_mean` of `ntl_viirs`, for levels across both series. The evaluation's primary test (C5) asks how closely a series' log level follows the census and the SDG Atlas within departments. On that test the two series are tied: the within-department correlations are 0.65 for VIIRS-like and 0.68 for DMSP-like (`evaluation/scorecard.md`), and the difference is not significant. The tie then goes to the series with fewer zeros (C7). So the VIIRS-like series is the default, and the DMSP-like series serves as a second opinion. It is also the only series whose first era is DMSP-OLS itself, up to 2013.
+
+## 3. Original or reharmonized?
+
+In an original dataset, a change that crosses the seam (2011 to 2012 for VIIRS-like, 2013 to 2014 for DMSP-like) mixes growth with the change of satellite. The change of satellite also depends on how bright the unit is. Take the median change in the log of the VIIRS-like plain mean from 2011 to 2013: it is +1.36 in the darkest fifth of units and +0.09 in the brightest (DATA_GUIDE §8.1). A unit fixed effect does not remove a break that depends on brightness.
+
+The reharmonized datasets work in three steps:
+
+- They multiply each unit's era 1 by a link fitted for that unit, which puts era 1 on the scale of era 2.
+- They remove the offset of January 2017 from era 2.
+- They carry an interval on the headlines.
+
+Their columns end in `_rh`. The headlines carry a 95% interval, `_lo` to `_hi`, which equals the value itself in era 2. The variant `_rs` keeps the reconstruction's own scale.
+
+```{python}
+link = geo.compare_series("ntl_viirs", "ntl_viirs_rh", "ntl_mean",
+                          variable_b="ntl_mean_rh",
+                          names=("original", "reharmonized"))
+link
+```
+
+The two forms rank the municipalities almost identically: the rank correlation is 0.98 on average, and 1.00 in 2024. Only 6% of the units sit more than ten percentile points apart. The levels differ by more. Across the years, the mean of the reharmonized series is on average 0.94 times the original's: 0.90 in 1994, and 0.99 in 2016. The link moves each unit's level, not its place in the ranking.
+
+The interval says how far the link can be trusted. In era 1 its upper end is the value times exp(1.96 × `link_sd_mean`), and its lower end the value divided by the same factor. Each unit has its own factor:
+
+```{python}
+units = geo.load("ntl_viirs_rh", years=2011, variables=["fifth", "link_sd_mean"])
+units["factor"] = np.exp(1.96 * units["link_sd_mean"])
+by_fifth = units.groupby("fifth", as_index=False)["factor"].median()
+px.bar(by_fifth, x="fifth", y="factor",
+       labels={"fifth": "Fifth of brightness (1 = darkest)",
+               "factor": "Upper end of the 95% interval ÷ value (median)"},
+       title="How uncertain the reharmonized era 1 is, by brightness")
+```
+
+In the brightest fifth of municipalities, the median unit's 95% interval reaches 1.29 times above and below its era-1 value. In the darkest fifth the factor is 3.36. These are the medians that the reharmonized dataset's data guide reports (§4). The middle fifths lie between them: 2.39, 2.12 and 1.40.
+
+**Which one?** For levels and for growth within an era, the evaluation's primary tests do not separate the original and the reharmonized plain means. Its tie-breakers (fewer zeros, then the simpler dataset) choose the originals. For growth across the seam, it recommends **no** series (`evaluation/RECOMMENDATION.md`):
+
+- The original VIIRS-like plain mean fails the seam test (C1): its change across the seam stands out from ordinary year-to-year change.
+- The reharmonized plain mean passes that test. But the test's power is 0.64, below the 0.8 the rules require (C2), so the pass means less than it seems.
+- The reharmonized population-weighted mean fails the test.
+- For DMSP-like, the test has too little power for any of the four series.
+
+Use a reharmonized dataset when a question needs years on both sides of the seam, carry its interval, and set the result beside a window inside one era (section 6). Three more points:
+
+- The reharmonized datasets have fewer statistics. The counts and shares of lit pixels and lit people (`share_lit`, `pop_share_lit`, ...) are only in the originals.
+- Each link was fitted on one mean: the plain mean's link rescales the area statistics, and the population-weighted mean's link rescales the people statistics. The other statistics were not evaluated, and their continuity across the seam was not tested (DATA_GUIDE §7.4).
+- The reharmonized datasets record their own breaks. `geo.breaks("ntl_viirs_rh")` lists the seam as adjusted for the rescaled statistics but not for those a link does not rescale. It also lists a residual seam of the population-weighted mean in the darkest fifth, and the 2017 step as reduced but not removed.
+
+## 4. Which statistic?
+
+Every statistic belongs to one of two families (DATA_GUIDE §7.1):
+
+- An **area** statistic is taken over the unit's land pixels. Each pixel counts once, and a dark pixel counts as 0. Water and salt flats are left out.
+- A **people** statistic weights each pixel by the people living on it, using WorldPop's 2024 population in every year. Unpopulated pixels do not count.
+
+Each family answers its own questions:
+
+| Question | Statistic | Family |
+| --- | --- | --- |
+| How bright is the unit's land? | `ntl_mean` (and its log, `ln_ntl_mean`) | area |
+| How bright is it where people live? | `ntl_pw` (and `ln_ntl_pw`) | people |
+| How much light is there in all? | `ntl_sum` (it grows with the unit's size) | area |
+| How much light is there per person? | `ntl_pc_census` (total light over the census population) | area |
+| How much of the land is lit, above 0.4 nW? | `share_lit` | area |
+| How many of the people live on lit pixels? | `pop_share_lit` | people |
+| How bright are the brightest places? | `ntl_p99`, `ntl_max` | area |
+| How unequal is the light inside the unit? | `ntl_gini`, `ntl_pw_gini`, `ntl_lpp_gini`, `primacy_light` | both |
+
+`geo.dictionary()` gives the label, unit and aggregation rule of each statistic:
+
+```{python}
+stats = ["ntl_mean", "ntl_pw", "ntl_sum", "ntl_pc_census", "share_lit",
+         "pop_share_lit", "ntl_p99", "ntl_max", "ntl_gini", "ntl_pw_gini",
+         "ntl_lpp_gini", "primacy_light"]
+dic = geo.dictionary("ntl_viirs")
+dic[dic["variable"].isin(stats)][["variable", "label", "unit", "aggregation"]]
+```
+
+Many of these statistics restate one another. Their rank correlations across the municipalities in 2024 show which:
+
+```{python}
+#| classes: g4-wide
+cor = geo.correlation("ntl_viirs", variables=stats, year=2024,
+                      method="spearman")
+cor
+```
+
+There are three groups:
+
+- **The plain mean, the lit share of the land and the 99th percentile** order the municipalities almost alike (ρ between 0.97 and 0.98). The Gini of the land orders them as the plain mean does, reversed (−0.89): it mostly says how much of the land is dark.
+- **The population-weighted mean** goes with the brightest pixel (0.87), the share of people on lit pixels (0.85) and the total (0.80). It goes less with the plain mean (0.61): it describes where people live, not the land.
+- **The share of people on lit pixels** mirrors the two Gini indices among people: −0.92 for the Gini of light among people and −0.95 for the Gini of light per person. Municipalities where fewer people live on lit pixels have more unequal light among their people.
+
+The correlations use the 339 units with a value for all twelve statistics. The inequality indices are missing where a unit's light sums to 0.
+
+The lower percentiles say little about most units, because most land pixels of most units are dark:
+
+```{python}
+y24 = geo.load("ntl_viirs", years=2024)
+cols = ["ntl_min", "ntl_p25", "ntl_p50", "ntl_p75", "ntl_p90", "ntl_p99",
+        "ntl_mean", "ntl_pw_p50", "ntl_pw"]
+zero = (y24[cols] == 0).mean().rename_axis("statistic").reset_index(name="share")
+px.bar(zero, x="statistic", y="share",
+       labels={"share": "Share of municipalities at 0 in 2024", "statistic": ""},
+       title="Statistics that are 0 in most municipalities")
+```
+
+In 2024 the darkest pixel is 0 in almost every municipality (99.7%). The median pixel is 0 in 93.6% and the 90th percentile in 72.3%. The median resident lives on a dark pixel in 45.8% of the municipalities. The plain mean is 0 in 1.2%. These columns are exact, but they rank only the brighter units (DATA_GUIDE §7.3).
+
+**Which one?** Start with the plain mean, `ntl_mean`. It is the statistic the evaluation recommends for levels and for growth within an era. Then:
+
+- Use `ntl_pw` when the question is about the light where people live. The evaluation did not recommend it for any of its three purposes, and it moves most at the seam. Its median log change across the seam is +0.69, against +0.09 for the plain mean (DATA_GUIDE §8.8).
+- Use the shares of lit land and lit people for access to light.
+- Use the inequality indices for how light is spread inside a unit. They describe light, not income, and a change of satellite changes how light spreads among pixels, so compare their years within one era (DATA_GUIDE §8.9).
+
+## 5. What happens where a unit is dark?
+
+The logs `ln_ntl_mean` and `ln_ntl_pw` are missing where the value is 0. How many values that is depends on the series and the era:
+
+```{python}
+both = pd.concat([
+    geo.load(d, variables=["era", "ntl_mean", "ln_ntl_mean"]).assign(dataset=d)
+    for d in ["ntl_viirs", "ntl_dmsp"]])
+both["zero"] = both["ntl_mean"] == 0
+print("log missing exactly where the mean is 0:",
+      (both["ln_ntl_mean"].isna() == both["zero"]).all())
+both["era"] = "era " + both["era"].astype(str)
+zeros = both.groupby(["dataset", "era"], as_index=False)["zero"].mean()
+px.bar(zeros, x="dataset", y="zero", color="era", barmode="group",
+       labels={"zero": "Share of unit-years at 0", "dataset": ""},
+       title="Plain mean at 0, by series and era")
+```
+
+The VIIRS-like plain mean is 0 in 4.9% of the unit-years of era 1 and 2.0% of era 2. The DMSP-like plain mean is 0 in 51.6% and 28.9%. A growth rate in logs drops every unit that is 0 at either end, so report the sample. Adding a constant before taking the log makes the result depend on the constant (DATA_GUIDE §8.2). This is one more reason to prefer the VIIRS-like series for municipal work.
+
+## 6. Which window of years?
+
+Three windows answer most questions:
+
+| Window | Dataset | It crosses | Use it for |
+| --- | --- | --- | --- |
+| **2013–2024** | `ntl_viirs` (DMSP-like: 2014–2024) | the January 2017 step | the longest window inside era 2: add a dummy for 2017–2024 in a panel, and expect the package to warn |
+| **2017–2024** | `ntl_viirs` | nothing | the cleanest window |
+| **1992–2024** (1993 as the first endpoint) | `ntl_viirs_rh` | the seam, adjusted; the 2017 step, reduced | the long run, with the interval carried |
+
+Avoid 1992 and 2012 as endpoints of a growth rate. In the VIIRS-like series those years average April to December only, and 1992 is low (DATA_GUIDE §8.3). The table below computes one growth rate in each window: the median across municipalities of the yearly change in the log of the plain mean, in log points (100 times the change in the log). It counts only the units above 0 at both ends. The rate differs from window to window:
+
+```{python}
+def growth(dataset, variable, first, last):
+    df = geo.load(dataset, variables=variable, years=[first, last])
+    ends = df.pivot(index="geo_id", columns="year", values=variable).dropna()
+    rate = 100 * (ends[last] - ends[first]) / (last - first)
+    return {"dataset": dataset, "window": f"{first}–{last}",
+            "units": len(ends), "median growth": round(rate.median(), 2)}
+
+pd.DataFrame([growth("ntl_viirs", "ln_ntl_mean", 2013, 2024),
+              growth("ntl_viirs", "ln_ntl_mean", 2017, 2024),
+              growth("ntl_viirs", "ln_ntl_mean", 1993, 2024),
+              growth("ntl_viirs_rh", "ln_ntl_mean_rh", 1993, 2024),
+              growth("ntl_dmsp", "ln_ntl_mean", 2014, 2024)])
+```
+
+The windows give different answers:
+
+- **Inside era 2.** The median municipality's light grew by 10.2 log points a year from 2013 to 2024, and by 7.5 from 2017 to 2024. The longer window includes the January 2017 step, which lifted dim units most. From 2016 to 2017, the median change in the log of the darkest fifth was +0.56, against −0.05 a year earlier (DATA_GUIDE §8.4).
+- **Across the seam.** From 1993 to 2024, the original and the reharmonized series give close medians on the same 325 units: 7.6 and 7.4. But the original crosses the seam unadjusted, and the median hides a seam whose size depends on brightness (section 3).
+- **The DMSP-like series.** It gives 10.7 log points a year from 2014 to 2024, but only on the 203 municipalities lit at both ends.
+
+The interval of the reharmonized 1993 value carries over to the growth rate. Each unit's growth from 1993 to 2024 has a low end, computed from the upper end of the 1993 value, and a high end, computed from the lower end. Here are the medians of the three for each fifth of brightness:
+
+```{python}
+ends = geo.load("ntl_viirs_rh", years=[1993, 2024],
+                variables=["fifth", "ln_ntl_mean_rh", "ntl_mean_rh_lo",
+                           "ntl_mean_rh_hi"])
+start = ends[(ends["year"] == 1993) & (ends["ntl_mean_rh_lo"] > 0)]
+start = start.set_index("geo_id")
+end = ends[ends["year"] == 2024].set_index("geo_id")["ln_ntl_mean_rh"]
+span = pd.DataFrame({
+    "fifth": start["fifth"],
+    "growth": 100 * (end - start["ln_ntl_mean_rh"]) / 31,
+    "low": 100 * (end - np.log(start["ntl_mean_rh_hi"])) / 31,
+    "high": 100 * (end - np.log(start["ntl_mean_rh_lo"])) / 31}).dropna()
+span.astype({"fifth": int}).groupby("fifth").median().round(2)
+```
+
+In the brightest fifth, the median growth is 6.9 log points a year, with a median range of 6.1 to 7.7. In the darkest fifth it is 7.8, with a range of 2.2 to 11.9. The long-run growth of a dim municipality is known only roughly, and that is the reason to set it beside a window inside one era.
+
+The functions that compare periods (`geo.change()`, the convergence and transition functions) warn when a window crosses the seam or the 2017 step. With a reharmonized dataset, they still warn for the step. [Time series with breaks](time-breaks.qmd) shows the warnings, and how the step falls by brightness.
+
+The monthly datasets have a seam of their own, between March and April 2012. NTL4Bolivia's monthly check found that both monthly statistics fail at that seam (`evaluation/MONTHLY.md`), so the monthly reharmonized dataset was built. It receives no recommendation, because the evaluation's benchmarks are annual. Compare a month with the same month of another year inside era 2, as December 2013 with December 2024. [Monthly night-time lights](ntl-monthly.qmd) works through seasons and shocks.
+
+## 7. Municipalities, departments or the country?
+
+NTL4Bolivia computes each department and country value over the zone's own pixels (DATA_GUIDE §7.5). A department's median pixel is the median of all its pixels, and its Gini index is not an average of its municipalities' Gini values. The package loads them with `scale=` and uses them in `geo.aggregate()` by default. With `published=False`, `geo.aggregate()` computes the department values from the municipalities by the metadata's rules instead:
+
+```{python}
+keep = ["ntl_mean", "ntl_pw", "ln_ntl_mean", "ntl_pw_gini"]
+mun = geo.load("ntl_viirs", years=2024, variables=keep)
+own = geo.load("ntl_viirs", scale="department", years=2024, variables=keep)
+rules = geo.aggregate(mun, to="department", dataset="ntl_viirs",
+                      published=False)
+side = own.merge(rules[["geo_id", "ntl_mean", "ntl_pw"]], on="geo_id",
+                 suffixes=("", "_rules"))
+names = geo.units("department").set_index("geo_id")["name"]
+side["department"] = side["geo_id"].map(names)
+side[["department", "ntl_mean", "ntl_mean_rules", "ntl_pw", "ntl_pw_rules",
+      "ln_ntl_mean", "ntl_pw_gini"]].round(3)
+```
+
+Where the metadata give a rule, the computed values equal the published ones in every year:
+
+- the plain mean is averaged over the municipalities' land pixels (`weighted_mean:n_px`);
+- the population-weighted mean is averaged over their people (`weighted_mean:pop_wp_2024`).
+
+A log, a Gini index or a percentile of a department is not an average of its municipalities. So `published=False` leaves them out with a warning, and only the published values have them. La Paz's log of the plain mean, −1.710, is the log of its own mean, 0.181. [Time series with breaks](time-breaks.qmd) shows how far the average of its municipalities' logs lies from it. Use the published values for departments and the country, and keep the rules for groupings of your own.
+
+## 8. Which file?
+
+Every dataset sits in `data/<dataset>/<scale>/` in the observatory's repository, with `<scale>` one of `map343`, `department` and `country`:
+
+| File | Annual datasets | Monthly datasets |
+| --- | --- | --- |
+| Long panel, CSV | `<dataset>.csv` | `<dataset>.csv.gz` for the municipalities: pandas reads it as it is |
+| Long panel, Parquet | `<dataset>.parquet` | `<dataset>.parquet` |
+| Stata | `<dataset>.dta`, declared as a panel (`xtset unit_id year`) | `<dataset>.dta.zip` for the municipalities: unzip it first; the panel is `xtset unit_id ym` |
+| Wide, ready to map | `<dataset>_wide.gpkg` and `.geojson`: one row per unit, one column per variable and year (`ntl_mean_2024`) | the same, one column per variable and month (`ntl_mean_2024m12`) |
+
+The wide files hold only the headlines and their logs (`ntl_mean`, `ntl_pw`, `ln_ntl_mean`, `ln_ntl_pw`). The long files hold every statistic, and `geo.load(dataset, wide=True, variables=[...])` makes a wide table of any of them. The municipal files of `ntl_viirs` weigh 9.2 MB as CSV and 5.9 MB as Parquet. Those of `ntl_viirs_m`, with 134,799 rows, weigh 17.9 MB as `.csv.gz` and 29.5 MB as Parquet.
+
+::: {.panel-tabset}
+
+## With the package
+
+```python
+!pip install -q geo4bolivia
+import geo4bolivia as geo
+
+viirs = geo.load("ntl_viirs", variables=["ntl_mean", "ln_ntl_mean"])
+dep = geo.load("ntl_viirs", scale="department")          # NTL4Bolivia's values
+wide = geo.load("ntl_viirs", wide=True, geometry=True)    # ready to map
+dec = geo.load("ntl_viirs_m", periods=["2013-12", "2024-12"])   # two months
+```
+
+## Plain URLs
+
+```python
+import pandas as pd
+import geopandas as gpd
+
+BASE = "https://raw.githubusercontent.com/quarcs-lab/gdo4bolivia/main/data/"
+codes = {"ine_mun_id": str}                                # keep the leading 0
+viirs = pd.read_csv(BASE + "ntl_viirs/map343/ntl_viirs.csv", dtype=codes)
+dep = pd.read_csv(BASE + "ntl_viirs/department/ntl_viirs.csv")
+wide = gpd.read_file(BASE + "ntl_viirs/map343/ntl_viirs_wide.geojson")
+months = pd.read_csv(BASE + "ntl_viirs_m/map343/ntl_viirs_m.csv.gz",
+                     dtype=codes)
+```
+
+:::
+
+Replace `main` in the URL with a release tag, such as `v0.11.0`, for a frozen version. The package adds the metadata (labels, units, rules, breaks, citations), the joins and the warnings.
+
+## 9. A decision table
+
+| Question | Dataset | Statistic | Window |
+| --- | --- | --- | --- |
+| Which municipalities are brightest? | `ntl_viirs` | `ntl_mean` or `ln_ntl_mean` | one full year (not 1992 or 2012) |
+| How fast did light grow recently? | `ntl_viirs` | `ln_ntl_mean` | **2017–2024**; or **2013–2024** with a dummy for 2017–2024 |
+| How fast did it grow before VIIRS? | `ntl_viirs` (or `ntl_dmsp`) | `ln_ntl_mean` | 1993–2011 (DMSP-like: 1992–2013) |
+| How did it grow over the whole period? | `ntl_viirs_rh` | `ln_ntl_mean_rh`, with `_lo` and `_hi` | **1993–2024**; no series is recommended across the seam, so report the interval and the within-era windows beside it |
+| Does a result hold with the other series? | `ntl_dmsp` | `ntl_mean` | the same question within its own eras (2014–2024) |
+| How bright is it where people live? | `ntl_viirs` | `ntl_pw` | within one era |
+| How many people live under light? | `ntl_viirs` | `pop_share_lit` | within one era (only in the originals) |
+| How unequal is light inside a unit? | `ntl_viirs` | `ntl_pw_gini`, `ntl_lpp_gini` | years within one era |
+| What about departments and the country? | the same dataset | `scale="department"` or `"country"`: the published values | as above |
+| Seasons and shocks | `ntl_viirs_m` | `ntl_mean` | a month against the same month of other years in era 2 |
+
+## In short
+
+- NTL4Bolivia comes in **six datasets**: VIIRS-like and DMSP-like, original and reharmonized, plus monthly VIIRS-like. All six are on `map343` and include department and country values. `geo.datasets()`, `geo.info()` and `geo.cite()` describe them.
+- **VIIRS-like is the default**. The two series agree on the ranking (ρ ≈ 0.80, rising over time) and are tied against the census and the Atlas. VIIRS-like has far fewer zeros. `geo.compare_series()` shows where the two series part.
+- **The original series serve levels and growth within an era**. The reharmonized series rank units like the originals (ρ ≈ 0.98) and serve the long run, with an interval that is wide for dim units. No series is recommended for growth across the seam.
+- **The plain mean is the statistic to start from**. The population-weighted mean, the lit shares and the inequality indices each answer a different question. The lower percentiles are 0 almost everywhere.
+- **Logs are missing at 0**: about 4% of VIIRS-like and 44% of DMSP-like unit-years.
+- **Three windows**: 2013–2024 (it crosses the 2017 step), 2017–2024 (it crosses nothing) and 1993–2024 reharmonized (it crosses the seam, so carry the interval).
+- **Departments and the country have their own values**. They match the municipal rules where a rule exists, and they are the only values for logs and inequality indices.
+
+## Where next
+
+- **[Case study: Bolivia's night-time lights, 1992–2024](case-study-ntl.qmd)**: one analysis across the three windows.
+- **[Night-time lights and development](ntl-development.qmd)**: lights set against poverty, population and the Sustainable Development Index.
+- **[Monthly night-time lights: seasons and shocks](ntl-monthly.qmd)**: the monthly datasets, their seasons and their anomalies.
+- **[Time series with breaks and monthly data](time-breaks.qmd)**: the seam, the 2017 step, partial years and the warnings.
+- **[The data model](data-model.qmd)**: scales, geo IDs and the published files.
+- **[Exploring the data](exploring.qmd)**: correlations, distributions and trends.
+
+## References
+
+### Data and methods
+
+- Mendez, C. (2026). [NTL4Bolivia: The Subnational Nighttime Lights Atlas of Bolivia](https://doi.org/10.5281/zenodo.24919719) (version 2.2). Nagoya University. The source of the six datasets. This article's recommendations come from its [evaluation](https://github.com/quarcs-lab/ntl4bolivia/blob/main/evaluation/RECOMMENDATION.md) (criteria in `evaluation/CRITERIA.md`, numbers in `evaluation/scorecard.md`) and from the data guide of each dataset, such as the [VIIRS-like original's](https://github.com/quarcs-lab/ntl4bolivia/blob/main/datasets/viirs-like-original/DATA_GUIDE.md).
+- Cheng, H., Geng, M., Li, X., Li, S., Zhao, M., Lin, C., Wang, J., Gong, P., & Zhou, Y. (2026). [A temporally consistent global 500 m-resolution monthly VIIRS-like nighttime light dataset (1992–2024)](https://doi.org/10.5194/essd-18-3449-2026). *Earth System Science Data*, 18(5), 3449–3479. The VIIRS-like light: how era 1 is reconstructed from DMSP.
+- Chiovelli, G., Michalopoulos, S., Papaioannou, E., & Regan, T. (2026). [Illuminating the Global South](https://doi.org/10.1093/ej/ueaf134). *The Economic Journal*, 136(680), 2822–2853. The DMSP-like light: how era 2 is derived from VIIRS.
+- Bondarenko, M., Priyatikanto, R., Tejedor-Garavito, N., Zhang, W., McKeen, T., Cunningham, A., Woods, T., Hilton, J., Cihan, D., Nosatiuk, B., Brinkhoff, T., Tatem, A., & Sorichetta, A. (2025). Constrained estimates of 2015–2030 total number of people per grid square at a resolution of 3 arc seconds (approximately 100 m at the equator), R2025A version v1. WorldPop, University of Southampton. The population weight of every people statistic.
+
+### Research applications
+
+- Henderson, J. V., Storeygard, A., & Weil, D. N. (2012). [Measuring economic growth from outer space](https://doi.org/10.1257/aer.102.2.994). *American Economic Review*, 102(2), 994–1028. A statistical framework for reading the growth of night lights as a proxy for income growth, in countries and in subnational regions.
+- Gibson, J., Olivia, S., Boe-Gibson, G., & Li, C. (2021). [Which night lights data should we use in economics, and where?](https://doi.org/10.1016/j.jdeveco.2020.102602) *Journal of Development Economics*, 149, 102602. It compares DMSP and VIIRS lights as predictors of district GDP in Indonesia, and finds DMSP a poor proxy outside cities. Section 2 asks the same question of Bolivia's municipalities.

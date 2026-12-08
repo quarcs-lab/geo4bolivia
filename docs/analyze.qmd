@@ -85,7 +85,7 @@ The slope is −0.029 (standard error 0.002), and the initial level accounts for
 
 Two periods are enough for `geo.sigma_convergence(ids, "index_sdg")` to compare the dispersion of the log index. It shows the two observed points and reports final-minus-initial changes, without fitting a trend. A σ trend needs at least three usable years; `geo.convergence_clubs` still needs at least six.
 
-Longer yearly series come from `pop` (gridded population, 2001–2020, for the 339 municipalities of the 2015 map, `map339`) and from the night-time lights of NTL4Bolivia (`ntl_viirs` and five related datasets, 1992–2024, for the 343 municipalities of `map343`; `ntl_viirs_m` is monthly). The lights have breaks in their series: `geo.breaks()` lists them, and the functions that compare periods warn when a comparison crosses one.
+Longer yearly series come from `pop` (gridded population, 2001–2020, for the 339 municipalities of the 2015 map, `map339`) and from the night-time lights of NTL4Bolivia (`ntl_viirs` and five related datasets, 1992–2024, for the 343 municipalities of `map343`; `ntl_viirs_m` is monthly). The lights have breaks in their series: `geo.breaks()` lists them, and the functions that compare periods warn when a comparison crosses one. [Case study: Bolivia's night-time lights](articles/case-study-ntl.qmd) runs this whole tour on the lights, in three windows of time.
 
 → [Convergence: β, σ and clubs](articles/convergence.qmd): all three methods, the spatial versions of β-convergence, and the long panels.
 
@@ -198,6 +198,7 @@ So the gaps between municipalities narrowed while the geography of high and low 
 ## Where next
 
 - **[Case study: the Sustainable Development Index](articles/case-study-sdg.qmd)**: the same question, at full length.
+- **[Case study: Bolivia's night-time lights](articles/case-study-ntl.qmd)** and **[Night-time lights and development](articles/ntl-development.qmd)**: the same analyses on thirty-three years of lights, and the lights as a measure of development.
 - **[Articles](articles/index.qmd)**: one article per method.
 - **[Explore](explore.qmd)**: the first look at a variable, before any of this.
 - **[Function reference](reference/index.qmd)**: every function, with an example you can paste into Colab.

@@ -1,0 +1,398 @@
+---
+title: "Case study: Bolivia's night-time lights, 1992–2024"
+description: "One complete analysis of NTL4Bolivia's night-time lights with geo4bolivia: where Bolivia is lit, how much the light grew and where, whether dim municipalities caught up, and whether the answers hold in three windows of time."
+image: ../images/thumbs/case-study-ntl.webp
+image-alt: "The Cochabamba valley at night from a high hillside: the city lights spread across the valley floor and thin into scattered villages along the roads at the foot of dark mountains"
+---
+
+```{=html}
+<div class="try-banner">
+  <p>✨ <strong>Run this page yourself</strong>: nothing to install on your computer.</p>
+  <a class="g4-btn g4-btn--colab" href="https://colab.research.google.com/github/quarcs-lab/geo4bolivia/blob/main/notebooks/case-study-ntl.ipynb" target="_blank" rel="noopener">▶ Open in Colab</a>
+</div>
+```
+
+This article is a short report on Bolivia's night-time lights, written with the package from the first line to the last. It asks six questions, and each is answered by one or two functions:
+
+1. Where is Bolivia lit, and is the light clustered?
+2. How much did the light grow, and where?
+3. Did dim municipalities catch up?
+4. Do municipalities head for one path, or for several?
+5. Who moved up or down?
+6. Did the inequality of light fall, between or within departments?
+
+Questions 2 to 6 compare periods, and a long series of night-time lights joins two generations of satellites. So each of them is answered three times, in three windows of time, and the end of the article says which answers hold in all three. The [method articles](index.qmd) explain each function; this one shows how they fit together on one dataset.
+
+```{python}
+#| eval: false
+!pip install -q "geo4bolivia[dynamics]"
+```
+
+```{python}
+import warnings
+import numpy as np
+import pandas as pd
+import geo4bolivia as geo
+
+ntl = geo.load("ntl_viirs", variables=["ntl_mean", "ln_ntl_mean"],
+               groups=["department"])
+rh = geo.load("ntl_viirs_rh", variables=["ntl_mean_rh", "ln_ntl_mean_rh"],
+              groups=["department"])
+```
+
+## The data
+
+NTL4Bolivia, *The Subnational Nighttime Lights Atlas of Bolivia* (Mendez, 2026; version 2.2), measures the night-time light of Bolivia's 343 municipalities and indigenous territories every year from 1992 to 2024. The variable used here is `ntl_mean`, the mean light over a municipality's land in nW/cm²/sr, and its natural logarithm `ln_ntl_mean`, which is missing where the light is 0. Night-time light is often used as a stand-in for economic activity where local accounts do not exist; it is light, not income, and the end of the article comes back to that.
+
+Two datasets are used:
+
+- **`ntl_viirs`**, the VIIRS-like light of Cheng et al. (2026) as NTL4Bolivia publishes it. Its years 1992–2011 are reconstructed from the older DMSP satellites and its years from 2012 come from VIIRS.
+- **`ntl_viirs_rh`**, the same light **reharmonized**: NTL4Bolivia rescales the reconstructed years unit by unit so that a change across the two eras is measured on one scale. Its variables end in `_rh`.
+
+The [guide to the six datasets](ntl-guide.qmd) explains the choice between them. The breaks that a comparison over time can cross are recorded with the data:
+
+```{python}
+geo.breaks("ntl_viirs")[["kind", "between", "periods", "label"]]
+```
+
+- **A seam** between 2011 and 2012, where the satellites change.
+- **A step** in January 2017, where the source changed its VIIRS input: dim municipalities step up most.
+- **Two partial years**, 1992 and 2012, which cover April to December only.
+
+[Time series with breaks and monthly data](time-breaks.qmd) shows these breaks in the data. A function that compares periods across one of them warns (a `geo.BreakWarning`) and adds a paragraph on the breaks to its reading; this page hides warnings, so a small helper counts them.
+
+### Three windows
+
+The questions about change are answered in three windows:
+
+| Window | Dataset | What it crosses |
+| --- | --- | --- |
+| **2013–2024** | `ntl_viirs` | the step of 2017: it warns |
+| **2017–2024** | `ntl_viirs` | nothing: eight years after the step |
+| **1992–2024 rh** | `ntl_viirs_rh` | the seam, which this dataset adjusts for (a note, not a warning); the step of 2017, which it reduces but does not remove, and the partial year 1992: these warn |
+
+The first window is the longest stretch of VIIRS; the second the longest with no break at all; the third the whole series, made comparable across the seam by an estimated link.
+
+```{python}
+# beta, sigma and Theil take the logarithm of levels: zeros become missing
+lit = ntl.assign(ntl_mean=ntl["ntl_mean"].where(ntl["ntl_mean"] > 0))
+lit_rh = rh.assign(ntl_mean_rh=rh["ntl_mean_rh"].where(rh["ntl_mean_rh"] > 0))
+windows = {    # data, data without zeros, level, logarithm, first and last year
+    "2013–2024": (ntl, lit, "ntl_mean", "ln_ntl_mean", 2013, 2024),
+    "2017–2024": (ntl, lit, "ntl_mean", "ln_ntl_mean", 2017, 2024),
+    "1992–2024 rh": (rh, lit_rh, "ntl_mean_rh", "ln_ntl_mean_rh", 1992, 2024),
+}
+
+
+def counted(call, *args, **kwargs):
+    """Run a call; return its result and the number of break warnings."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = call(*args, **kwargs)
+    return result, sum(w.category is geo.BreakWarning for w in caught)
+```
+
+A few dark municipalities have a mean light of exactly 0 in some years (14 in 2013, 4 in 2024). `beta_convergence`, `sigma_convergence` and the Theil index take the logarithm of the levels and stop at a zero rather than drop it silently, so `lit` and `lit_rh` set those values to missing. The functions that use ranks or classes take the levels as they are.
+
+## 1. Where is Bolivia lit, and is the light clustered?
+
+```{python}
+geo.extremes(ntl, "ntl_mean", year=2024)
+```
+
+The light is very uneven. In 2024 the median municipality has a mean of 0.031 nW/cm²/sr, and the brightest, El Alto, about a thousand times more (32.2). It is followed by Colcapirhua (30.5), Cochabamba (24.4), Oruro (18.7) and Santa Cruz de la Sierra (9.0), municipalities that are mostly city. Four have no light at all on this measure: Santos Mercado, Ingavi, TIOC-Territorio Indígena Multiétnico and Puerto Siles. With a range this wide the logarithm is the scale to map:
+
+```{python}
+geo.map(ntl, "ln_ntl_mean", year=2024, scheme="fisher_jenks")
+```
+
+The departments have their own values, which NTL4Bolivia computes from all their pixels rather than from the municipalities' means (the [data model](data-model.qmd) explains why). `ntl_pw` is the mean weighted by population: the brightness where people live.
+
+```{python}
+dep = geo.load("ntl_viirs", scale="department", variables=["ntl_mean", "ntl_pw"],
+               names=True)
+dep[dep["year"] == 2024].sort_values("ntl_mean", ascending=False)[
+    ["name", "ntl_mean", "ntl_pw"]].round(3)
+```
+
+Cochabamba has the most light per unit of land (0.336) and Pando the least (0.007), with Beni next to it (0.012). Weighted by population the order changes: Oruro (41.6), La Paz (40.5) and Potosí (30.2) lead, and Cochabamba (28.5) comes fourth. Light over the land and light where people live give different maps.
+
+Local Moran statistics (LISA) say whether bright and dark municipalities sit next to each other, and where:
+
+```{python}
+#| classes: g4-wide
+lisa = geo.lisa(ntl, "ln_ntl_mean", year=2024)
+lisa
+```
+
+```{python}
+where = lisa.df.merge(ntl[["geo_id", "department"]].drop_duplicates())
+pd.crosstab(where["department"], where["cluster"])[["High-High", "Low-Low"]]
+```
+
+The light is strongly clustered: Moran's I is 0.583 (pseudo p-value 0.001), on the 339 municipalities with light in 2024. There are 46 municipalities in **High-High** clusters, bright among bright neighbours, around the cities of Cochabamba (20 municipalities), La Paz and El Alto (14, reaching the shore of Lake Titicaca) and Santa Cruz (10), and 57 in **Low-Low** clusters, dark among dark neighbours, in Beni (15), Santa Cruz (11) and Pando (10).
+
+## 2. How much did the light grow, and where?
+
+`geo.change()` gives each municipality's change of the logarithm between two years: a change of 0.69 doubles the light. In each window:
+
+```{python}
+rows = []
+for name, (data, _, _, log, first, last) in windows.items():
+    chg, warned = counted(geo.change, data, log, first=first, last=last)
+    growth = chg[f"{log}_change"].dropna()
+    rows.append({"window": name, "units": len(growth),
+                 "rose": int((growth > 0).sum()),
+                 "median change": growth.median(), "break warnings": warned})
+pd.DataFrame(rows).round(3)
+```
+
+The light rose in almost every municipality, whichever the window: in 320 of 329 from 2013 to 2024, 305 of 336 from 2017 to 2024 and 310 of 322 from 1992 to 2024. The median change is 1.12 from 2013 (about three times the light), 0.53 from 2017 and 2.61 over the whole series. Only the clean window raises no break warning: the first crosses the step of 2017, and the third the step and the partial year 1992.
+
+The departments and the country have their own values, so their growth comes from NTL4Bolivia's figures rather than from the municipalities':
+
+```{python}
+published = {
+    log: pd.concat([geo.load(dataset, scale=scale, variables=log, names=True)
+                    for scale in ("department", "country")])
+    for dataset, log in [("ntl_viirs", "ln_ntl_mean"),
+                         ("ntl_viirs_rh", "ln_ntl_mean_rh")]
+}
+growth = {}
+for name, (_, _, _, log, first, last) in windows.items():
+    chg = geo.change(published[log], log, first=first, last=last)
+    growth[name] = chg.set_index("name")[f"{log}_change"]
+pd.DataFrame(growth).sort_values("2017–2024", ascending=False).round(2)
+```
+
+Bolivia's light grew by 0.55 from 2013, 0.20 from 2017 and 1.76 from 1992, less than the median municipality in every window. The national value is a mean over all of Bolivia's land, so its growth follows the bright places, which grew less than the dim ones (section 3). Beni, one of the two darkest departments, grew most in every window (0.60 from 2017). Pando, the darkest, grew least in both VIIRS windows (0.09 from 2017) but second most over the whole series (2.77), where it starts from almost no light. Santa Cruz grew least over the whole series (1.40).
+
+The map shows the change from 2017 to 2024, the window without breaks:
+
+```{python}
+geo.map(ntl, "ln_ntl_mean", change=True, year=[2017, 2024],
+        scheme="fisher_jenks")
+```
+
+## 3. Did dim municipalities catch up?
+
+Two questions again: did the municipalities that started dimmer grow faster (β-convergence), and did the differences between them shrink (σ-convergence, here the standard deviation of the logarithm)? Both functions take the levels and take the logarithm themselves, so they get `lit` and `lit_rh`.
+
+```{python}
+rows, beta, sigma = [], {}, {}
+for name, (_, data, level, _, first, last) in windows.items():
+    beta[name], warned = counted(geo.beta_convergence, data, level,
+                                 first=first, last=last)
+    sigma[name] = geo.sigma_convergence(data, level, first=first, last=last)
+    sd = sigma[name].df.set_index("year")["std"]
+    rows.append({"window": name, "units": beta[name].n_obs,
+                 "slope": beta[name].beta_total,
+                 "std. error": beta[name].se_total,
+                 "half-life": beta[name].half_life, "R²": beta[name].r2,
+                 "sd first": sd.iloc[0], "sd last": sd.iloc[-1],
+                 "sd trend": sigma[name].std_slope, "break warnings": warned})
+pd.DataFrame(rows).round(4)
+```
+
+The answer to the first question is yes in all three windows. The slope of growth on the starting level is −0.0189 from 2013 and −0.0190 from 2017 (standard errors of 0.002), a half-life of about 33 to 34 years; over the whole series it is half that, −0.0095, a half-life of 62 years. The answer to the second is yes too: the standard deviation of the logarithm fell from 2.31 to 1.94 from 2013, from 2.16 to 1.95 from 2017 and from 2.38 to 2.04 from 1992.
+
+The reading of a result that crosses a break ends with a paragraph that names it:
+
+```{python}
+for name in ("2013–2024", "1992–2024 rh"):
+    reading = beta[name].interpret().split("\n\n")
+    print(name, next(p for p in reading if "Breaks in the series" in p),
+          sep="\n", end="\n\n")
+```
+
+In the long window the reading says that the reharmonized dataset adjusts for the seam (a note, with the advice to carry the intervals of era 1), and still warns about the step and the partial year 1992.
+
+The step of 2017 matters here because dim municipalities step up most: a change across it looks like catching up. The window from 2017 avoids it and gives the same slope as the window from 2013, so the catching up of the last decade is not the step alone.
+
+The whole series tells when the dispersion fell:
+
+```{python}
+path = sigma["1992–2024 rh"].df.set_index("year")["std"]
+path.loc[[1992, 1993, 2011, 2012, 2016, 2017, 2024]].round(3)
+```
+
+```{python}
+sigma["1992–2024 rh"].fig
+```
+
+From 1992 to 2016 the standard deviation moved between 2.24 and 2.46 with no trend; it fell from 2.28 in 2017 to 2.04 in 2024. The fall from 2016 (2.375) to 2017 lies on the step, which the reharmonized series reduces but does not remove. So the long window finds slow catching up over 33 years, and the narrowing of differences belongs to the last eight.
+
+## 4. One path or several?
+
+β and σ describe the country as a whole. The convergence clubs of Phillips and Sul ask whether all municipalities head for one common path and, if not, which groups converge among themselves. The method takes the variable as given, so it gets the logarithm, and it uses the municipalities with light in every year of the window.
+
+```{python}
+rows, clubs = [], {}
+for name, (data, _, _, log, first, last) in windows.items():
+    clubs[name] = geo.convergence_clubs(data, log, first=first, last=last,
+                                        draw_map=False)
+    c = clubs[name]
+    rows.append({"window": name, "units": c.n_units, "years": c.n_periods,
+                 "global t": c.global_tstat, "clubs": c.n_clubs,
+                 "divergent": c.n_divergent})
+pd.DataFrame(rows).round(1)
+```
+
+The test of one common path is rejected in all three windows: its *t* statistic is −201.5, −35.3 and −78.7, far below the critical value of −1.65. Bolivia's municipalities do not head for one level of light. How many clubs they form depends on the window: 8 from 2013, 15 from 2017 and 6 over the whole series, with three or four municipalities in no club. The long window draws the clearest picture:
+
+```{python}
+clubs["1992–2024 rh"].fig
+```
+
+```{python}
+members = clubs["1992–2024 rh"].membership.merge(
+    rh[["geo_id", "department"]].drop_duplicates())
+pd.crosstab(members["department"], members["club_label"])
+```
+
+The clubs are numbered from the brightest path to the dimmest. Club 1 has 26 municipalities, most of them in Cochabamba (11), Santa Cruz (6) and La Paz (5); the two dimmest clubs have 101, about a quarter of them in La Paz (27). The clubs cut across departments: every department but Beni has municipalities in four clubs or more. The test cannot say whether the clubs are permanent; it says that, over these years, the paths of light have not come together into one.
+
+## 5. Who moved?
+
+Two views of mobility: the Markov chain of `geo.transitions()` pools every year-to-year move between the fifths of each year's distribution, and `geo.rank_mobility()` compares the ranking of the first year with that of the last.
+
+```{python}
+rows, ranks = [], {}
+for name, (data, _, level, _, first, last) in windows.items():
+    chain, warned = counted(geo.transitions, data, level, k=5,
+                            first=first, last=last)
+    ranks[name] = geo.rank_mobility(data, level, first=first, last=last)
+    rows.append({"window": name, "yearly moves": chain.n_transitions,
+                 "stay": float(np.diag(np.asarray(chain.p)).mean()),
+                 "Shorrocks": chain.shorrocks,
+                 "Spearman": ranks[name].spearman,
+                 "same fifth": ranks[name].share_same_group,
+                 "break warnings": warned})
+pd.DataFrame(rows).round(3)
+```
+
+From one year to the next a municipality stays in its fifth with a probability of 0.89 from 2013, 0.90 from 2017 and 0.84 over the whole series, and Shorrocks' index of mobility is low in all three (0.136, 0.124 and 0.197, on a scale where 0 means that no one moves). Between the first and the last year, though, the long window tells a different story: the rank correlation is 0.93 from 2013 and 0.95 from 2017 but 0.73 from 1992, and only 49% of the municipalities are in the same fifth in 1992 and 2024, against 67% and 73% in the shorter windows. Small yearly moves add up over 33 years.
+
+The municipalities that moved most in the clean window:
+
+```{python}
+moved = ranks["2017–2024"]
+pd.concat([moved.climbers.head(5), moved.fallers.head(5)]).merge(
+    ntl[["geo_id", "department"]].drop_duplicates())[
+    ["name", "department", "ntl_mean_2017", "ntl_mean_2024", "rank_2017",
+     "rank_2024"]]
+```
+
+Three of the five largest climbers are in the department of La Paz: Aucapata rose from 328th to 178th, Alto Beni from 284th to 139th and Tipuani from 216th to 129th. The largest falls are Yunchará in Tarija (155th to 305th), Huacaya in Chuquisaca (117th to 240th) and Yaco in La Paz (147th to 255th). Light also comes from mines, gas flares and fires, so a long move deserves a look at the place before it is read as development.
+
+## 6. Did the inequality of light fall?
+
+The Gini and Theil indices of the levels in the first and the last year of each window, on the municipalities with light in both, and the share of Theil's index that lies **between** the nine departments rather than within them:
+
+```{python}
+parts = []
+for name, (_, data, level, _, first, last) in windows.items():
+    ends = data[data["year"].isin([first, last])].dropna(subset=[level])
+    ends = ends[ends.groupby("geo_id")["year"].transform("size") == 2]
+    ineq = geo.inequality(ends, level, measures=("gini", "theil"),
+                          lorenz=False)
+    split = geo.theil_decomposition(ends, level, by="department")
+    parts.append(ineq.df.merge(split.df[["year", "between_share"]], on="year")
+                 .assign(window=name))
+pd.concat(parts)[["window", "year", "n_units", "gini", "theil",
+                  "between_share"]].round(3)
+```
+
+```{python}
+always = lit_rh.groupby("geo_id")["ntl_mean_rh"].transform("count") == 33
+long_run = geo.inequality(lit_rh[always], "ntl_mean_rh",
+                          measures=("gini", "theil"), lorenz=False)
+long_run.df.loc[long_run.df["year"].isin([1992, 2008, 2016, 2024]),
+                ["year", "n_units", "gini", "theil"]].round(3)
+```
+
+```{python}
+long_run.fig
+```
+
+The inequality of light between municipalities is very high, a Gini index above 0.9 in every year, because a few municipalities that are mostly city hold most of the light. It fell a little in every window: from 0.932 to 0.907 from 2013, from 0.924 to 0.909 from 2017 and from 0.934 to 0.914 from 1992, and Theil's index fell with it. Most of it lies within departments: the share between them is between 0.151 and 0.175, and it barely moved in any window (0.157 to 0.156, 0.151 to 0.160 and 0.175 to 0.171).
+
+On the 293 municipalities with light in every year, the Gini index was 0.930 in 1992, 0.938 in 2008 and 0.930 in 2016, and fell to 0.911 in 2024. Like the dispersion of the logarithm in section 3, the inequality of light fell after 2017.
+
+## Which answers hold in all three windows?
+
+| Question | 2013–2024 | 2017–2024 | 1992–2024 rh | In all three? |
+| --- | --- | --- | --- | --- |
+| Did the light rise in most municipalities? | 320 of 329 | 305 of 336 | 310 of 322 | yes |
+| Did dim municipalities grow faster (β)? | −0.0189 | −0.0190 | −0.0095 | yes; half as fast over the whole series |
+| Did the differences narrow (σ, standard deviation of the log)? | 2.31 to 1.94 | 2.16 to 1.95 | 2.38 to 2.04 | yes; over the whole series only after 2017 |
+| Do all municipalities head for one path (clubs)? | no: 8 clubs | no: 15 clubs | no: 6 clubs | no common path in any; the number of clubs depends on the window |
+| Do positions persist from year to year (stay probability)? | 0.89 | 0.90 | 0.84 | yes |
+| Was the ranking kept from the first year to the last (Spearman)? | 0.93 | 0.95 | 0.73 | in the short windows only |
+| Did inequality fall (Gini)? | 0.932 to 0.907 | 0.924 to 0.909 | 0.934 to 0.914 | yes, a little |
+| Is it mostly within departments (share between)? | 0.157 to 0.156 | 0.151 to 0.160 | 0.175 to 0.171 | yes, and stable |
+| Break warnings (β) | 1 | 0 | 2 | |
+
+The clean window, 2017–2024, agrees with the two others on every question but the number of clubs: the conclusions in the "yes" rows do not come from the step of 2017 or from the reharmonization alone.
+
+## What we found
+
+All of these are associations between measured quantities.
+
+- **The light rose almost everywhere**: in 305 of 336 municipalities from 2017 to 2024, and in more than nine in ten in each window. Bolivia's own light grew by 0.20 in logs from 2017 and by 1.76 from 1992; the median municipality grew more (0.53 and 2.61).
+- **Light is concentrated and clustered**: in 2024 the median municipality has a mean of 0.031 nW/cm²/sr and El Alto 32.2. Moran's I is 0.583; 46 municipalities form bright clusters around Cochabamba, La Paz and El Alto, and Santa Cruz, and 57 dark ones in Beni, Santa Cruz and Pando.
+- **Dim municipalities caught up** in every window: the slope is −0.019 in both VIIRS windows, a half-life of about 34 years, and −0.0095 over the whole series. The window without breaks gives the same slope as the one that crosses the step.
+- **The differences narrowed, recently**: the standard deviation of the logarithm and the Gini index fell in every window, but over the whole series they did not move until 2017.
+- **There is no common path**: the test of one path is rejected in every window, and the municipalities form 6 to 15 clubs, a number that depends on the window.
+- **Positions persist from year to year, not over decades**: the ranking of 2017 is close to that of 2024 (Spearman 0.95), while only 49% of the municipalities are in the same fifth in 1992 and 2024.
+- **Inequality lies within departments**: the share between departments is 0.15 to 0.18 of Theil's index in every window.
+
+## What this does not show
+
+- **Light is not income.** Night-time light measures lit surfaces: towns and roads, but also mines, gas flares and fires. Its growth has been used as a proxy of economic growth (Henderson et al., 2012), with an error that is largest where light is dim. How it relates to poverty and development in Bolivia is the subject of [Night-time lights and development](ntl-development.qmd).
+- **The breaks are compared, not removed.** The three windows say whether a conclusion depends on the breaks; they do not correct them. The reharmonized series reduces the step of 2017 without removing it, its era 1 rests on an estimated link whose 95% intervals (`_lo`, `_hi`) this article does not carry, and 1992 and 2012 have nine months.
+- **Dim values are noisy.** Much of Bolivia is close to the satellites' detection limit. A municipality measured too low in the first year will seem to grow faster by chance alone, which makes β-convergence look stronger; the fall of σ and of the Gini index is less exposed to that (Friedman, 1992).
+- **A mean over land.** A large municipality with one lit town has a low mean. `ntl_pw`, the mean weighted by population, changes the order of the departments (section 1); [Night-time lights: which dataset, which statistic](ntl-guide.qmd) compares the statistics.
+- **Samples differ.** Zeros drop out of the logarithm, so each window and method uses its own municipalities (329, 336 and 322 for β; 293 for the clubs of the whole series), and every statistic across municipalities counts each one equally, whatever its size.
+- **No causes.** Nothing here says why a municipality gained or lost light.
+
+## In short
+
+- One dataset, six questions, three windows, and the same functions as in [the case study of the Sustainable Development Index](case-study-sdg.qmd): `extremes`, `map`, `lisa` and `change` for levels and growth; `beta_convergence`, `sigma_convergence` and `convergence_clubs` for convergence; `transitions` and `rank_mobility` for mobility; `inequality` and `theil_decomposition` for inequality. `geo.breaks()` lists the breaks, and every function that crosses one warns and says so in its reading.
+- Light rose almost everywhere, dim municipalities caught up, the differences narrowed and positions persisted from year to year, in all three windows. The speed of the catching up, the number of clubs and how much the ranking changed depend on the window.
+- With a series that has breaks, a conclusion about change is only as good as the windows it holds in.
+
+## Where next
+
+- **[Night-time lights: which dataset, which statistic](ntl-guide.qmd)**: the six datasets and their statistics, and which to use.
+- **[Night-time lights and development](ntl-development.qmd)**: light against poverty, population and the Sustainable Development Index.
+- **[Monthly night-time lights: seasons and shocks](ntl-monthly.qmd)**: the monthly series, its seasons and its anomalies.
+- **[Time series with breaks and monthly data](time-breaks.qmd)**: the seam, the step and the partial years in detail.
+- **[Convergence: β, σ and clubs](convergence.qmd)**, **[Transitions and mobility](transitions.qmd)**, **[Regional inequality](inequality.qmd)** and **[Maps and spatial dependence](spatial-dependence.qmd)**: each method on its own.
+
+## References
+
+### Data and methods
+
+- Mendez, C. (2026). [NTL4Bolivia: The Subnational Nighttime Lights Atlas of Bolivia](https://doi.org/10.5281/zenodo.24919719) [Data set, version 2.2]. Nagoya University. The source of `ntl_viirs` and `ntl_viirs_rh`; its documentation explains every statistic, the breaks and the reharmonization. `geo.cite("ntl_viirs")` gives the full list of credits.
+- Cheng, H., Geng, M., Li, X., Li, S., Zhao, M., Lin, C., Wang, J., Gong, P., & Zhou, Y. (2026). [A temporally consistent global 500 m-resolution monthly VIIRS-like nighttime light dataset (1992–2024)](https://doi.org/10.5194/essd-18-3449-2026). *Earth System Science Data*, 18(5), 3449–3479. The VIIRS-like light that NTL4Bolivia summarizes by municipality.
+- Henderson, J. V., Storeygard, A., & Weil, D. N. (2012). [Measuring economic growth from outer space](https://doi.org/10.1257/aer.102.2.994). *American Economic Review*, 102(2), 994–1028. A statistical framework for reading the growth of night lights as a proxy for income growth.
+- Moran, P. A. P. (1950). [Notes on continuous stochastic phenomena](https://doi.org/10.1093/biomet/37.1-2.17). *Biometrika*. The original source for the global measure of spatial autocorrelation.
+- Anselin, L. (1995). [Local indicators of spatial association—LISA](https://doi.org/10.1111/j.1538-4632.1995.tb00338.x). *Geographical Analysis*. Introduces local indicators and shows how they identify spatial clusters and outliers.
+- Barro, R. J., & Sala-i-Martin, X. (1992). [Convergence](https://doi.org/10.1086/261816). *Journal of Political Economy*. The classic growth-on-initial-level regression.
+- Friedman, M. (1992). [Do old fallacies ever die?](https://www.jstor.org/stable/2727976) *Journal of Economic Literature*. Explains why a negative growth-on-initial-level slope need not imply falling dispersion.
+- Phillips, P. C. B., & Sul, D. (2007). [Transition modeling and econometric convergence tests](https://doi.org/10.1111/j.1468-0262.2007.00811.x). *Econometrica*. Develops the log-*t* test and the approach to identifying convergence clubs in a panel.
+- Hodrick, R. J., & Prescott, E. C. (1997). [Postwar U.S. business cycles: An empirical investigation](https://doi.org/10.2307/2953682). *Journal of Money, Credit and Banking*, 29(1), 1–16. The filter that `convergence_clubs` applies to each unit's path.
+- Quah, D. T. (1993). [Empirical cross-section dynamics in economic growth](https://doi.org/10.1016/0014-2921(93)90031-5). *European Economic Review*. Motivates studying transitions within a distribution rather than relying on an average growth regression.
+- Shorrocks, A. F. (1978). [The measurement of mobility](https://doi.org/10.2307/1913945). *Econometrica*, 46(5), 1013–1024. The mobility index of a transition matrix reported in section 5.
+- Theil, H. (1967). *Economics and information theory*. North-Holland. Introduces the entropy-based inequality measure used in the decomposition.
+- Shorrocks, A. F. (1980). [The class of additively decomposable inequality measures](https://doi.org/10.2307/1913126). *Econometrica*. The formal basis for splitting Theil's index into within- and between-group parts.
+
+### Research applications
+
+- Mendez, C., Kabiraj, S., & Li, J. (2026). [Regional growth, convergence, and spatial spillovers in India: A reproducible view from outer space](https://doi.org/10.18335/region.v13i2.676). *REGION*. Night-time lights as a measure of regional growth, with convergence and spatial models.
+- Glawe, L., & Mendez, C. (2025). [Harmonized luminosity and economic activity across provinces in China: Cross-sectional differences, regional time series, and inequality dynamics](https://doi.org/10.1080/00036846.2024.2439583). *Applied Economics*. Compares the inequality dynamics obtained with provincial GDP and with harmonized night-light measures.
+- Yin, K., Li, Y., & Huang, C. (2025). [Spatiotemporal characteristics, regional disparities, and distributional dynamics of China’s economic growth in coastal areas: Evidence from the DMSP-OLS-like data of 114 cities](https://doi.org/10.1007/s00168-025-01423-0). *The Annals of Regional Science*. Regional disparities and distribution dynamics of 114 cities measured with night lights.
+- Patnaik, A., & Mendez, C. (2024). [Exploring economic activity from outer space: A Python notebook for processing and analyzing satellite nighttime lights](https://doi.org/10.18335/region.v11i1.493). *REGION*. A reproducible walkthrough of night-light maps, time series and comparisons with regional economic data.
+- Cutrini, E., & Mendez, C. (2023). [Convergence clubs and spatial structural change in the European Union](https://doi.org/10.1016/j.strueco.2023.07.009). *Structural Change and Economic Dynamics*. An application of club convergence with a separate analysis of the factors associated with club membership.
+- Mendez-Guerra, C. (2018). [On the distribution dynamics of human development: Evidence from the metropolitan regions of Bolivia](https://www.accessecon.com/Pubs/EB/2018/Volume38/EB-18-V38-I4-P223.pdf). *Economics Bulletin*. Persistence and mobility in a Bolivian distribution, a counterpart to the transitions of section 5.

@@ -1138,6 +1138,308 @@ def trend(data, variable: str, *, by: str | None = None, units: bool = True, sta
                        n_units=int(rows[ENTITY].nunique()), label=label, by_label=by_label, notes=tuple(notes))
 
 
+# --- compare_series ---------------------------------------------------------------------------
+
+@dataclass(frozen=True, repr=False)
+class CompareSeriesResult(Interpretable):
+    """Result of ``compare_series``.
+
+    ``df`` has one row per year (or month) with units in both series: ``n``, the correlation
+    ``r`` (of the logarithms when ``log``), the rank correlation ``rho`` (Spearman),
+    ``share_apart`` (the share of units whose percentile ranks in the two series differ by
+    more than 10 points) and, when both are in the same unit, ``ratio`` (the mean of the
+    second over the mean of the first). ``units`` has one row per unit: ``rank_gap``, its
+    mean percentile rank in the second series minus that in the first (positive: it ranks
+    higher in the second), and ``abs_gap``, the mean of the absolute gaps; the units that
+    differ most come first.
+    """
+
+    df: pd.DataFrame
+    units: pd.DataFrame
+    fig: go.Figure
+    var: str
+    variable_b: str
+    name_a: str
+    name_b: str
+    log: bool
+    same_unit: bool
+    first: object
+    last: object
+    mean_rho: float
+    mean_r: float
+    label_a: str
+    label_b: str
+    unit_a: str = ""
+    unit_b: str = ""
+    notes: tuple[str, ...] = ()
+
+    def interpret(self, *, lang: str = "en") -> str:
+        """How closely the two series rank and order the units, when they agree least, and who differs most."""
+        rho = self.df.set_index(pd.Index(self._period_labels()))["rho"]
+        alike = ("almost alike" if self.mean_rho >= 0.9 else "broadly alike" if self.mean_rho >= 0.7
+                 else "in clearly different orders")
+        same = self.label_a == self.label_b
+        what = (f"**{self.label_a}** in {self.name_a} and in {self.name_b}" if same
+                else f"**{self.label_a}** in {self.name_a} and **{self.label_b}** in {self.name_b}")
+        lines = [f"From {self.first} to {self.last}, {what} rank the units {alike}: the rank correlation averages "
+                 f"{_corr(self.mean_rho)}, lowest in {rho.idxmin()} ({_corr(rho.min())}) and highest in "
+                 f"{rho.idxmax()} ({_corr(rho.max())})."]
+        apart = float(self.df["share_apart"].mean())
+        lines.append(f"The correlation{' of the logarithms' if self.log else ''} averages {_corr(self.mean_r)}"
+                     + (" (over the units above 0 in both)" if self.log else "") + "; "
+                     + (f"on average {_share(apart)} of the units are" if apart > 0 else "in no year is any unit")
+                     + " more than ten percentile points apart in the two rankings.")
+        if self.same_unit and "ratio" in self.df.columns:
+            ratio = self.df.set_index(pd.Index(self._period_labels()))["ratio"]
+            lines.append(f"Both are in {self.unit_a or 'the same unit'}: the mean of {self.name_b} is "
+                         f"{ratio.mean():.2f} times that of {self.name_a} on average (from {ratio.min():.2f} in "
+                         f"{ratio.idxmin()} to {ratio.max():.2f} in {ratio.idxmax()}).")
+        elif self.unit_a or self.unit_b:
+            lines.append(f"The two are in different units ({self.unit_a or '?'} and {self.unit_b or '?'}), so only "
+                         "their rankings and correlations are compared, not their levels.")
+        far = self.units.reindex(self.units["rank_gap"].abs().sort_values(ascending=False).index).head(3)
+        far = far[far["rank_gap"].abs() >= 0.5]
+        if len(far):
+            lines.append("The units ranked most differently, on average over the years: " + "; ".join(
+                f"{n}, {'higher' if g > 0 else 'lower'} in {self.name_b} by {abs(g):.0f} percentile "
+                f"point{'' if round(abs(g)) == 1 else 's'}"
+                for n, g in zip(far[NAME], far["rank_gap"], strict=True)) + ".")
+        elif len(self.units):
+            lines.append("On average over the years, every unit has the same percentile rank in both series, "
+                         "within half a point.")
+        return "\n\n".join([*lines, _ASSOC_NOTE])
+
+    def _period_labels(self) -> list[str]:
+        if "month" in self.df.columns:
+            return [f"{y}-{m:02d}" for y, m in zip(self.df[TIME], self.df["month"], strict=True)]
+        return [str(y) for y in self.df[TIME]]
+
+
+def _share(x: float) -> str:
+    return f"{x:.0%}" if 0.01 <= x <= 0.99 or x in (0.0, 1.0) else f"{x:.1%}"
+
+
+def _corr(x: float) -> str:
+    """A correlation, with a third decimal where two would round it to 1.00."""
+    return f"{x:.3f}" if abs(x) >= 0.995 else f"{x:.2f}"
+
+
+def _field_unit(df: pd.DataFrame, variable: str, dataset, ref) -> str:
+    """The unit of a variable from its dataset's metadata (empty when unknown)."""
+    from . import metadata
+    owner = dataset if isinstance(dataset, str) else _time.datasets_of(df).get(variable)
+    if not owner:
+        return ""
+    try:
+        return next((f.get("geo:unit", "") for f in metadata.all_fields(owner, ref) if f["name"] == variable), "")
+    except Exception:  # offline, or data that are not in the project
+        return ""
+
+
+def _series_panel(data, variable: str, which: str, ref) -> pd.DataFrame:
+    """One side of ``compare_series``, with a helpful error when the variable is missing."""
+    if isinstance(data, str):
+        from . import metadata
+        try:
+            names = [f["name"] for f in metadata.all_fields(data, ref)]
+        except Exception:
+            names = []
+        if names and variable not in names:
+            close = [n for n in names if n.startswith(variable)] or names[:8]
+            raise ValueError(f"{data!r} has no {variable!r}; name its variable with {which}=, e.g. one of {close}")
+    elif isinstance(data, pd.DataFrame) and variable not in data.columns:
+        close = [c for c in data.columns if str(c).startswith(variable)] or list(data.columns)[:8]
+        raise ValueError(f"The table has no {variable!r}; name its variable with {which}=, e.g. one of {close}")
+    return _panel(data, variable, ref=ref)
+
+
+def _series_breaks(df: pd.DataFrame, variable: str, dataset, name: str, have: list, monthly: bool,
+                   ref) -> tuple[list, list[str]]:
+    """The seams and steps of one series inside the span (for vertical lines) and notes on its breaks."""
+    owner = dataset if isinstance(dataset, str) else _time.datasets_of(df).get(variable)
+    if not owner or len(have) < 2:
+        return [], []
+    try:
+        table = _time.breaks_table(owner, ref)
+    except Exception:  # offline, or data that are not in the project
+        return [], []
+    lines, notes = [], []
+    for entry in table:
+        if not _time._applies(entry, variable):
+            continue
+        text = entry.get("label") or entry.get("kind", "break")
+        if entry.get("kind") == "partial":
+            inside = _time._partial_hits(entry, have, monthly)
+            if inside:
+                notes.append(_time.BREAK_NOTE + f"In {name}, {', '.join(map(str, inside))} "
+                             f"{'is a partial period' if len(inside) == 1 else 'are partial periods'}: {text}.")
+            continue
+        if not entry.get("between") or not _time._crosses(entry, have[0], have[-1], monthly):
+            continue
+        a, b = (_time._point(v, monthly, end) for v, end in zip(entry["between"], ("old", "new"), strict=True))
+        lines.append(((a + b) / 2, f"{name}: {entry.get('kind', 'break')}"))
+        old, new = (str(v) for v in entry["between"])
+        if not monthly:                     # a yearly table of monthly data (geo.annual): name the years
+            old, new = old[:4], new[:4]
+        where = f"between {old} and {new}" if old != new else f"within {old}"
+        kind = entry.get("kind", "break")
+        notes.append(_time.BREAK_NOTE + f"{'An' if kind[0] in 'aeiou' else 'A'} {kind} {where} in {name}: {text}"
+                     + (" (adjusted for)" if entry.get("adjusted") else "") + ".")
+    return lines, notes
+
+
+def compare_series(a, b, variable: str, *, variable_b: str | None = None, first=None, last=None, log: bool | None = None,
+                   names: tuple[str, str] | None = None, title: str | None = None,
+                   ref: str | None = None) -> CompareSeriesResult:
+    """How closely two series of the same quantity agree, year by year: their correlation and ranks.
+
+    For each year (or month) with units in both series it computes the correlation of the
+    values (of their logarithms for skewed positive values), the rank correlation, and the
+    share of units whose rank differs by more than a tenth of the distribution; then which
+    units each series ranks most differently. Use it to choose between two sources (two
+    satellites, an original and a reharmonized series) or to see where they part.
+
+    Parameters
+    ----------
+    a, b
+        Dataset ids, or panels with ``geo_id`` and ``year`` (and ``month``), on the same units
+    variable
+        The variable of ``a`` (and of ``b`` when ``variable_b`` is not given)
+    variable_b
+        The variable of ``b``, when it is named differently
+    first, last
+        The first and last year (or month) to compare (default: all the years both have)
+    log
+        Correlate the logarithms (units above 0 in both). Default: when both variables
+        are non-negative and strongly right-skewed. The rank correlation is the same either way
+    names
+        The names of the two series in the figure and the reading (default: their dataset ids)
+    title
+        The figure title
+
+    Notes
+    -----
+    Levels are compared (``ratio``) only when the metadata give both variables the same
+    unit. Each year is compared within itself, so a break in either series does not warn:
+    the breaks are drawn as dotted lines and the reading names them.
+
+    Returns
+    -------
+    CompareSeriesResult
+        A result with ``.df`` (one row per year: ``n``, ``r``, ``rho``, ``share_apart``
+        and, with the same unit, ``ratio``), ``.units`` (each unit's mean ``rank_gap`` and
+        ``abs_gap``), ``.fig``, ``.mean_rho``, ``.mean_r``, ``.notes`` and ``.interpret()``.
+    """
+    var_b = variable_b or variable
+    pa = _series_panel(a, variable, "variable", ref)
+    pb = _series_panel(b, var_b, "variable_b", ref)
+    monthly = _inputs.monthly(pa)
+    if monthly != _inputs.monthly(pb):
+        raise ValueError("One series is monthly and the other annual: average the months into years first "
+                         "(geo.annual)")
+    if TIME not in pa.columns or TIME not in pb.columns:
+        raise ValueError("compare_series needs a year column in both tables")
+
+    def owner(data, frame, var):
+        return data if isinstance(data, str) else _time.datasets_of(frame).get(var)
+
+    own_a, own_b = owner(a, pa, variable), owner(b, pb, var_b)
+    name_a, name_b = names if names is not None else (own_a or "first", own_b or "second")
+    if name_a == name_b and names is None:
+        name_a, name_b = (variable, var_b) if variable != var_b else ("first", "second")
+    left = pa[[ENTITY, NAME, TIME, variable]].rename(columns={variable: "_a"})
+    right = pb[[ENTITY, TIME, var_b]].rename(columns={var_b: "_b"})
+    both = left.merge(right, on=[ENTITY, TIME], how="inner").dropna(subset=["_a", "_b"])
+    have = sorted(both[TIME].unique())
+    if first is not None or last is not None:
+        have = _time.window(have, first, last, monthly=monthly)
+        both = both[both[TIME].isin(have)]
+    if len(have) < 1 or both.empty:
+        raise ValueError("The two series have no unit and year in common")
+    if log is None:
+        log = bool((both[["_a", "_b"]] >= 0).all().all() and both["_a"].skew() > 1 and both["_b"].skew() > 1)
+    unit_a, unit_b = _field_unit(pa, variable, a, ref), _field_unit(pb, var_b, b, ref)
+    same_unit = bool(unit_a) and unit_a == unit_b
+
+    rows = []
+    gaps = []
+    for t, part in both.groupby(TIME, sort=True):
+        if len(part) < 3:
+            continue
+        x, y = part["_a"], part["_b"]
+        if log:
+            keep = (x > 0) & (y > 0)
+            r = float(np.corrcoef(np.log(x[keep]), np.log(y[keep]))[0, 1]) if keep.sum() > 2 else math.nan
+        else:
+            r = float(np.corrcoef(x, y)[0, 1])
+        ra, rb = x.rank(pct=True), y.rank(pct=True)
+        rho = float(ra.corr(rb))
+        row = {TIME: t, "n": len(part), "r": r, "rho": rho, "share_apart": float(((rb - ra).abs() > 0.1).mean())}
+        if same_unit:
+            row["ratio"] = float(y.mean() / x.mean()) if x.mean() else math.nan
+        rows.append(row)
+        gaps.append(pd.DataFrame({ENTITY: part[ENTITY], NAME: part[NAME], "gap": 100 * (rb - ra)}))
+    if not rows:
+        raise ValueError("compare_series needs at least three units in a year")
+    table = pd.DataFrame(rows)
+    gap = pd.concat(gaps)
+    units = (gap.groupby([ENTITY, NAME])["gap"].agg(rank_gap="mean", abs_gap=lambda s: s.abs().mean())
+             .reset_index().sort_values(["abs_gap", ENTITY], ascending=[False, True]).reset_index(drop=True))
+    label_a, label_b = resolve_label(pa, variable), resolve_label(pb, var_b)
+    lines_a, notes_a = _series_breaks(pa, variable, a, name_a, list(table[TIME]), monthly, ref)
+    lines_b, notes_b = _series_breaks(pb, var_b, b, name_b, list(table[TIME]), monthly, ref)
+
+    def x_of(values):
+        return [_month_date(v) for v in values] if monthly else list(values)
+
+    fig = go.Figure()
+    for k, (col, name) in enumerate((("rho", "Rank correlation"),
+                                     ("r", "Correlation of the logarithms" if log else "Correlation"),
+                                     ("share_apart", "Share of units more than 10 percentile points apart"))):
+        fig.add_trace(go.Scatter(x=x_of(table[TIME]), y=table[col], mode="lines+markers", name=name,
+                                 line={"color": color_for(k), "width": 3 if k < 2 else 2,
+                                       "dash": "dot" if k == 2 else "solid"},
+                                 marker={"size": 3 if monthly else 6},
+                                 hovertemplate=f"{name}<br>%{{x}}: %{{y:.3f}}<extra></extra>"))
+    merged: dict[float, list[str]] = {}
+    for at, text in lines_a + lines_b:              # one line where both series break at the same time
+        merged.setdefault(round(at, 4), []).append(text)
+    for at, texts in merged.items():
+        names_at = [t.split(": ")[0] for t in texts]
+        kinds = list(dict.fromkeys(t.split(": ")[1] for t in texts))
+        text = (" and ".join(names_at) + ": " + " / ".join(kinds)) if len(texts) > 1 else texts[0]
+        x = (_month_date(at) if monthly else at)
+        fig.add_vline(x=x, line={"dash": "dot", "color": "rgba(0,0,0,0.45)", "width": 1})
+        fig.add_annotation(x=x, y=1.02, yref="paper", text=text, showarrow=False, font={"size": 10},
+                           xanchor="left", bgcolor=ANNOTATION_BG)
+    same = label_a == label_b
+    apply_default_layout(fig, title=title if title is not None else (
+                             f"{label_a}: {name_a} and {name_b}" if same else f"{name_a} and {name_b}"),
+                         subtitle="How closely the two series agree across units, year by year")
+    if monthly:
+        fig.update_xaxes(title_text="Month", type="date")
+    else:
+        fig.update_xaxes(title_text="Year", tickformat="d")
+    fig.update_yaxes(title_text="Correlation or share", range=[min(0.0, float(table[["r", "rho"]].min().min())) - 0.02,
+                                                                1.02])
+    out = _time.from_decimal(table) if monthly else table
+    shown = (lambda t: _time.label(t, True)) if monthly else (lambda t: int(t))
+    return CompareSeriesResult(df=out.reset_index(drop=True), units=units, fig=fig, var=variable, variable_b=var_b,
+                               name_a=str(name_a), name_b=str(name_b), log=bool(log), same_unit=same_unit,
+                               first=shown(table[TIME].iloc[0]), last=shown(table[TIME].iloc[-1]),
+                               mean_rho=float(table["rho"].mean()), mean_r=float(table["r"].mean()),
+                               label_a=label_a, label_b=label_b, unit_a=unit_a, unit_b=unit_b,
+                               notes=_with_agreement_note(list(dict.fromkeys(notes_a + notes_b))))
+
+
+def _with_agreement_note(notes: list[str]) -> tuple[str, ...]:
+    """The notes on the breaks, ending with why they do not distort a year-by-year agreement."""
+    if notes:
+        notes[-1] += (" Each year is compared within itself, so a break shows as a change in how well the series "
+                      "agree, not as a mixture of the two sides.")
+    return tuple(notes)
+
+
 def _month_date(t):
     """The first day of the month of a decimal year."""
     y, m = _time.split(t)
@@ -1166,4 +1468,4 @@ def _crossed_breaks(df: pd.DataFrame, variable: str, have: list, monthly: bool, 
     return out
 
 
-__all__ = ["correlation", "distribution", "extremes", "scatter", "trend"]
+__all__ = ["compare_series", "correlation", "distribution", "extremes", "scatter", "trend"]

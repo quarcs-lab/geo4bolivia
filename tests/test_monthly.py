@@ -10,6 +10,7 @@ temporary data folder with the package's own build helpers:
   (``z_within``).
 """
 
+import contextlib
 import importlib
 import json
 import shutil
@@ -340,3 +341,79 @@ def test_validator_checks_monthly_metadata(months_project):
     metadata.clear_cache()
     errors = " | ".join(validate.validate_dataset("mon").errors)
     assert "kind must be one of" in errors and "nope" in errors
+
+
+# --- seasons and anomalies -----------------------------------------------------------------------------------------
+
+@contextlib.contextmanager
+def _breaks_are_errors():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", geo.BreakWarning)
+        yield
+
+def test_seasonality_recovers_the_planted_cycle(months_project):
+    from geo4bolivia._engine.pedagogy._interpret._shared import _ASSOC_NOTE
+    with _breaks_are_errors():                     # every year after the seam is whole and on one side of it
+        res = geo.seasonality("mon", "light", first=2003)
+    # light = exp(... + 0.1 sin(2 pi m / 12)): highest in March, lowest in September, a swing of about 20 points
+    assert (res.peak_month, res.trough_month) == (3, 9)
+    assert res.amplitude == pytest.approx(100 * (np.exp(0.1) - np.exp(-0.1)), abs=4)
+    assert list(res.df["month"]) == list(range(1, 13)) and res.df["n_units"].eq(16).all()
+    assert len(res.units) == 16 and res.units["n_years"].eq(10).all() and res.n_left_out == 0
+    assert set(res.units["peak_month"]) <= {2, 3, 4}
+    text = res.interpret()
+    assert "**March**" in text and "**September**" in text and text.endswith(_ASSOC_NOTE)
+    by = geo.seasonality("mon", "light", by="region", first=2003)
+    assert set(by.df["region"]) == {"West", "East"} and "By region" in by.interpret()
+    with pytest.warns(geo.BreakWarning, match="2002-06"):      # the seam falls inside 2002
+        geo.seasonality("mon", "light")
+    with pytest.raises(ValueError, match="monthly data"):
+        geo.seasonality("ann", "y")
+
+
+def test_anomalies_find_a_shock_and_mark_the_break(months_project):
+    df = geo.load("mon")
+    shocked = df.copy()
+    hit = (shocked["year"] == 2010) & (shocked["month"] == 5)
+    shocked.loc[hit, "light"] *= np.exp(-0.3)
+    with _breaks_are_errors():
+        plain = geo.anomalies(df, "light", baseline=(2007, 2009), first="2010-01")
+        res = geo.anomalies(shocked, "light", baseline=(2007, 2009), first="2010-01")
+    may = (res.df["year"] == 2010) & (res.df["month"] == 5)
+    assert (res.df.loc[may, "anomaly"].to_numpy() - plain.df.loc[may, "anomaly"].to_numpy()) == pytest.approx(-30)
+    assert res.worst == "2010-05" and res.worst_share_below == 1.0 and "**2010-05**" in res.interpret()
+    assert res.df["n_baseline"].eq(3).all() and not res.df["crosses_break"].any()
+    assert set(res.summary.columns) >= {"year", "month", "median", "share_below", "n_units"}
+    # a rolling baseline of one year compares July 2002 to June 2003 across the seam
+    with pytest.warns(geo.BreakWarning, match="2002-06"):
+        rolling = geo.anomalies("mon", "light", baseline=1)
+    crossing = rolling.df[rolling.df["crosses_break"]]
+    assert len(crossing) == 16 * 12 and crossing["year"].isin([2002, 2003]).all()
+    assert crossing["anomaly"].min() > 30                        # the seam adds 40 log points
+    z = geo.anomalies(df, "light", baseline=(2007, 2009), measure="z", first=2010)
+    assert np.isfinite(z.df["anomaly"]).all()
+    with pytest.raises(ValueError, match="three years"):
+        geo.anomalies(df, "light", baseline=2, measure="z")
+    zero = df.copy()
+    zero.loc[(zero["geo_id"] == zero["geo_id"].iloc[0]) & (zero["year"] == 2011), "light"] = 0.0
+    with _breaks_are_errors():
+        res0 = geo.anomalies(zero, "light", baseline=(2007, 2009), first=2010)
+    assert res0.n_zero == 12 and "have no anomaly: the logarithm" in res0.interpret()
+    mapped = geo.anomalies(shocked, "light", baseline=(2007, 2009), period="2010-05", first=2010)
+    assert mapped.period == "2010-05" and "In 2010-05, 16 of 16 units" in mapped.interpret()
+    with pytest.raises(ValueError, match="monthly data"):
+        geo.anomalies("ann", "y")
+
+
+@pytest.mark.data
+@pytest.mark.skipif("ntl_viirs_m" not in (metadata.dataset_ids() if project.local_root() else ()),
+                    reason="needs a checkout of the data repository with the monthly lights")
+def test_seasons_and_agreement_on_the_project_lights():
+    seasons = geo.seasonality("ntl_viirs_m", "ntl_mean", first=2013)
+    assert seasons.n_units > 300 and 1 <= seasons.peak_month <= 12
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", geo.BreakWarning)
+        shocks = geo.anomalies("ntl_viirs_m", "ntl_mean", baseline=(2017, 2019), first=2020, last=2021)
+    assert len(shocks.summary) == 24
+    agree = geo.compare_series("ntl_viirs", "ntl_viirs_rh", "ntl_mean", variable_b="ntl_mean_rh")
+    assert agree.mean_rho > 0.9 and "ratio" in agree.df.columns

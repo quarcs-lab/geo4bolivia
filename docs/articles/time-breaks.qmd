@@ -20,6 +20,7 @@ A long series is rarely one instrument. Night-time lights from 1992 to 2024 join
 | What happens when a comparison crosses one? | `geo.BreakWarning`, `.interpret()` |
 | How do I load, compare and plot months? | `geo.load(months=, periods=)`, `geo.change`, `geo.trend` |
 | How do I turn months into years? | `geo.annual` |
+| When in the year is it high, and which months broke the pattern? | `geo.seasonality`, `geo.anomalies` |
 | What do the analyses report on monthly data? | `geo.beta_convergence`, `geo.convergence_clubs` |
 | Where do department and country values come from? | `geo.aggregate(published=)` |
 
@@ -323,17 +324,15 @@ The mean of the plain mean across the 343 municipalities went from 0.310 in Dece
 
 ### Seasons and flags
 
-The seasonal cycle of the country's light in the VIIRS years, as each month's light relative to the mean of its year, next to the share of municipality-months that two of the dataset's flags mark:
+The seasonal cycle of the country's light in the VIIRS years, as each month's light relative to the mean of its year (`geo.seasonality()`, as a percentage), next to the share of municipality-months that two of the dataset's flags mark:
 
 ```{python}
 country = geo.load("ntl_viirs_m", scale="country", variables="ntl_mean")
-country = country[country["year"] >= 2013]
-yearly_mean = country.groupby("year")["ntl_mean"].transform("mean")
-season = ((country["ntl_mean"] / yearly_mean).groupby(country["month"]).mean()
-          .rename("light vs its year"))
+season = geo.seasonality(country, "ntl_mean", first=2013)
 flags = (monthly[monthly["year"] >= 2013]
          .groupby("month")[["flag_obs_gap", "flag_fire"]].mean())
-flags.join(season).round(3)
+flags.round(3).join(season.df.set_index("month")["index"].round(1)
+                    .rename("light, % of its year"))
 ```
 
 Bolivia's light is lowest from January to March, 11% to 13% below the mean of the year, and highest in August, 10% above it. The flags line up with this:

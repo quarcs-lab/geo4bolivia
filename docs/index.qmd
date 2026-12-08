@@ -7,24 +7,35 @@ toc: false
 page-layout: full
 title-block-style: none
 listing:
-  id: articles
-  type: grid
-  grid-columns: 3
-  image-height: 170px
-  fields: [image, title, description]
-  sort: false
-  contents:
-    - articles/case-study-sdg.qmd
-    - articles/data-model.qmd
-    - articles/exploring.qmd
-    - articles/spatial-dependence.qmd
-    - articles/convergence.qmd
-    - articles/transitions.qmd
-    - articles/time-breaks.qmd
-    - articles/inequality.qmd
-    - articles/models.qmd
-    - articles/heterogeneity.qmd
-    - articles/own-indicators.qmd
+  - id: articles
+    type: grid
+    grid-columns: 3
+    image-height: 170px
+    fields: [image, title, description]
+    sort: false
+    contents:
+      - articles/case-study-sdg.qmd
+      - articles/data-model.qmd
+      - articles/exploring.qmd
+      - articles/spatial-dependence.qmd
+      - articles/convergence.qmd
+      - articles/transitions.qmd
+      - articles/inequality.qmd
+      - articles/models.qmd
+      - articles/heterogeneity.qmd
+      - articles/own-indicators.qmd
+  - id: lights
+    type: grid
+    grid-columns: 3
+    image-height: 170px
+    fields: [image, title, description]
+    sort: false
+    contents:
+      - articles/ntl-guide.qmd
+      - articles/case-study-ntl.qmd
+      - articles/ntl-development.qmd
+      - articles/ntl-monthly.qmd
+      - articles/time-breaks.qmd
 sidebar: false
 ---
 
@@ -48,6 +59,7 @@ sidebar: false
 import geo4bolivia as geo
 
 geo.lisa("sdg", "index_sdg", year=2024)     # where are the clusters of sustainable development?
+geo.lisa("ntl_viirs", "ln_ntl_mean", year=2024)   # and the clusters of night-time light?
 ```
 
 ```{python}
@@ -56,6 +68,12 @@ geo.lisa("sdg", "index_sdg", year=2024)     # where are the clusters of sustaina
 import geo4bolivia as geo
 
 geo.lisa("sdg", "index_sdg", year=2024)
+```
+
+```{python}
+#| echo: false
+#| classes: g4-wide
+geo.lisa("ntl_viirs", "ln_ntl_mean", year=2024)
 ```
 
 ## One package, three steps
@@ -73,7 +91,7 @@ A catalog you can search, documentation for every dataset, and panels with one r
 ### [Explore](explore.qmd)
 A first look before any model: distributions, the highest and lowest units, correlations, trends, and maps in classes you can compare across years.
 
-`distribution` · `extremes` · `correlation` · `scatter` · `trend` · `map`
+`distribution` · `extremes` · `correlation` · `scatter` · `trend` · `seasonality` · `map`
 :::
 
 ::: {.g-col-12 .g-col-md-4 .g4-card}
@@ -97,6 +115,7 @@ The fundamental analyses of regional data, with the boundaries and spatial weigh
 | How unequal are the units, and between or within which groups? | `inequality`, `theil_decomposition` | [Regional inequality](articles/inequality.qmd) |
 | What goes with what, once space is accounted for? | `regression`, `panel_model`, `spatial_diagnostics`, `spatial_model` | [Regression, panel and spatial models](articles/models.qmd) |
 | Does an association change from place to place? | `mgwr` | [Spatial heterogeneity: MGWR](articles/heterogeneity.qmd) |
+| When in the year is it highest, which months broke the pattern, and do two sources agree? | `seasonality`, `anomalies`, `compare_series` | [Monthly night-time lights](articles/ntl-monthly.qmd), [Which dataset, which statistic](articles/ntl-guide.qmd) |
 | How do I bring my own table or raster? | `link`, `check`, `zonal`, `aggregate`, `combine`, `overlay`, `save` | [Building your own indicators](articles/own-indicators.qmd) |
 
 Every analysis function takes a dataset id or a table with a `geo_id` column, finds the boundaries, the spatial weights and the labels itself, and returns a **result object**: `.fig` (an interactive Plotly figure), `.df` (the table behind it), `.gt` (a formatted table where one helps), the numbers by name, and `.interpret()`, a reading in words that describes associations and never claims causes.
@@ -106,9 +125,23 @@ Every analysis function takes a dataset id or a table with a `geo_id` column, fi
 ::: {#articles}
 :::
 
+## Night-time lights
+
+The observatory carries [NTL4Bolivia](https://quarcs-lab.github.io/ntl4bolivia/), the Subnational Nighttime Lights Atlas of Bolivia (Mendez 2026): the night-time light of every municipality each year from 1992 to 2024 and each month from April 1992, from two satellite series, as published and reharmonized across the seam where the satellites change. The lights are on the same 343 municipalities as the SDG Atlas, so they join every other dataset on `geo_id`, and the departments and Bolivia have their own exact values.
+
+```{python}
+#| classes: g4-wide
+geo.map("ntl_viirs", "ln_ntl_mean", year=[2013, 2024], scheme="fisher_jenks")
+```
+
+Five articles work with them: which dataset and statistic to use, a complete case study, the lights as a measure of development, the seasons and shocks of the monthly series, and the breaks in the series.
+
+::: {#lights}
+:::
+
 ## The data
 
-The package reads the observatory's published files from [quarcs-lab/gdo4bolivia](https://github.com/quarcs-lab/gdo4bolivia): nothing to download by hand, and a release tag (`ref="v0.10.0"`) freezes them for reproducible work.
+The package reads the observatory's published files from [quarcs-lab/gdo4bolivia](https://github.com/quarcs-lab/gdo4bolivia): nothing to download by hand, and a release tag (`ref="v0.11.0"`) freezes them for reproducible work.
 
 | Dataset | What | Units and years |
 | --- | --- | --- |
@@ -129,6 +162,6 @@ geo4bolivia covers the fundamentals. Two sister packages go further, and `geo.fo
 
 ## Cite
 
-Mendez, C. (2026). *geo4bolivia: spatial data science for Bolivia's subnational development data* (version 0.10.0). <https://quarcs-lab.github.io/geo4bolivia/>
+Mendez, C. (2026). *geo4bolivia: spatial data science for Bolivia's subnational development data* (version 0.11.0). <https://quarcs-lab.github.io/geo4bolivia/>
 
 Please also cite the sources of the datasets you use: `print(geo.cite("sdg"))`.

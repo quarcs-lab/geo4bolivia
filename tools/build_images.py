@@ -98,6 +98,19 @@ PROMPTS = {
     "Altiplano at night, seen from a low angle: the light trails of passing vehicles run to the horizon, rose in "
     "the near half and turquoise in the far half, the colour changing abruptly at one point midway, under a deep "
     "starry sky with the dark outline of Andean volcanoes.",
+    "ntl-guide": "16:9. " + RULES + " A night market stall in a Bolivian town seen from the front, without "
+    "people: six lanterns of brass and glass of different shapes hang in a row, each glowing a slightly different "
+    "tone (two turquoise, two rose, two warm sand), above a table covered with folded aguayo textiles, a dark "
+    "adobe wall and a starry sky behind.",
+    "case-study-ntl": "16:9. " + RULES + " The Cochabamba valley at night seen from a high hillside: the city's "
+    "lights spread across the valley floor in warm rose and salt-white, thinning along the roads into scattered "
+    "turquoise villages at the foot of dark mountains, under a deep teal sky with a few stars.",
+    "ntl-development": "16:9. " + RULES + " A rural village on the Bolivian Altiplano at night seen from a low "
+    "hill: a few street lamps and lit windows cluster around a small plaza with an adobe church and a school, "
+    "while the scattered farmsteads in the fields around it are dark, the Milky Way above the mountains.",
+    "ntl-monthly": "16:9. " + RULES + " A small town on the open plains of Beni at night in the dry season, "
+    "seen from a distance: warm street lights around a quiet plaza, the orange-rose glow of distant grass fires "
+    "under a haze of smoke on one horizon and a dark bank of turquoise-lit rain clouds on the other.",
     "inequality": "16:9. " + RULES + " The bowl of La Paz at night from the rim of El Alto: the city lights are "
     "uneven, a small dense core of bright rose and white lights at the bottom and wide slopes of sparse, dim "
     "turquoise lights climbing the hillsides, under a dark teal sky with Illimani faint in the distance.",

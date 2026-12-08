@@ -88,6 +88,23 @@ units = units[units["scale"] == "map343"]          # one map: one row per unit
 ```
 :::
 
+### Months, and breaks in a series
+
+Most datasets are annual. The night-time lights `ntl_viirs_m` and `ntl_viirs_m_rh` are monthly: their panels have a `month` column next to `year`. `periods=` picks months, and `months=` calendar months (`months=12` keeps every December).
+
+```{python}
+dec = geo.load("ntl_viirs_m", variables="ntl_mean", periods=["2013-12", "2024-12"])
+dec.head(3)
+```
+
+Long satellite series have **breaks**, where a sensor or one of its inputs changes. `geo.breaks()` lists them, and the functions that compare periods warn when a comparison crosses one:
+
+```{python}
+geo.breaks("ntl_viirs_m")[["kind", "between", "label"]]
+```
+
+`geo.annual()` averages the months into years. [Time series with breaks and monthly data](articles/time-breaks.qmd) explains both, and [Night-time lights: which dataset, which statistic](articles/ntl-guide.qmd) helps choose among the six datasets of lights.
+
 ## 3. Look at it
 
 `geo.describe()` summarises each variable in each year, with its label and unit:

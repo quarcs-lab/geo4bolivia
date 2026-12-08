@@ -12,7 +12,7 @@ import pytest
 import geo4bolivia as geo
 from geo4bolivia import metadata
 from geo4bolivia._engine.pedagogy._interpret._shared import _ASSOC_NOTE
-from geo4bolivia.explore import correlation, distribution, extremes, scatter, trend
+from geo4bolivia.explore import compare_series, correlation, distribution, extremes, scatter, trend
 
 DATASETS = list(metadata.dataset_ids()) if geo.project.local_root() is not None else []
 SD = np.sqrt(7.5)                       # the standard deviation of 1, 2, ..., 9
@@ -332,11 +332,30 @@ def test_a_table_without_years_is_one_cross_section(field):
         distribution(df, "y", kind="ridgeline")
 
 
+def test_compare_series_measures_agreement_year_by_year():
+    df = toy()
+    same = compare_series(df, df.copy(), "level")
+    assert same.df["rho"].to_numpy() == pytest.approx(1) and same.df["r"].to_numpy() == pytest.approx(1)
+    assert same.df["share_apart"].eq(0).all() and same.units["rank_gap"].eq(0).all() and "ratio" not in same.df
+    reverse = compare_series(df, df, "level", variable_b="opposite")          # opposite = -level
+    assert reverse.df["rho"].to_numpy() == pytest.approx(-1) and not reverse.log
+    assert "clearly different orders" in reverse.interpret()
+    swapped = df.assign(cube=np.where(df["a"] == 1, 8.0, np.where(df["a"] == 2, 1.0, df["cube"])))
+    near = compare_series(df, swapped, "cube")                               # two neighbours swap ranks
+    assert near.df["rho"].to_numpy() == pytest.approx(1 - 6 * 2 / (9 * 80))
+    assert set(near.units.loc[near.units["rank_gap"].abs() > 0, "geo_id"]) == {"U01", "U02"}
+    with pytest.raises(ValueError, match="variable_b"):
+        compare_series(df, df.drop(columns="cube"), "cube")
+    monthly = df.assign(month=1)
+    with pytest.raises(ValueError, match=r"geo\.annual"):
+        compare_series(df, monthly, "level")
+
+
 def test_readings_describe_associations_only(field, growth_panel):
     df, panel = named(field), named(growth_panel)
     results = [correlation(df), extremes(df, "y"), distribution(df, "y"), distribution(panel, "gdppc", kind="box"),
                scatter(df, "x1", "y"), scatter(df, "x1", "y", fit="lowess"), trend(panel, "gdppc"),
-               trend(toy(), "pace", by="region")]
+               trend(toy(), "pace", by="region"), compare_series(toy(), toy(), "level")]
     for res in results:
         text = res.interpret()
         assert text.endswith(_ASSOC_NOTE) and "causes" not in text and "effect of" not in text.replace(_ASSOC_NOTE, "")
